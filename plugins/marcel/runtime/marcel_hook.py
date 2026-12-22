@@ -20,6 +20,9 @@ CHECK_RUN = re.compile(
     r"""(?:"(?:[^"]*/)?check\.py"|'(?:[^']*/)?check\.py'|(?:[^\s;&|"']*/)?check\.py)"""
     r"(?=$|[\s;&|)<>])"
 )
+# a heredoc body is data, not commands (the opening line is kept)
+HEREDOC = re.compile(r"""((?<!<)<<(?!<)-?[ \t]*\\?(["']?)([\w-]+)\2[^\n]*\n).*?(?:^\t*\3$|\Z)""",
+                     re.M | re.S)
 
 
 def fields(payload: dict) -> dict:
@@ -52,40 +55,61 @@ def fields(payload: dict) -> dict:
 
 
 def tag(command: str, test_command: str | None) -> str:
-    if CHECK_RUN.search(command):
+    if CHECK_RUN.search(HEREDOC.sub(r"\1", command)):
         return "check"
     if test_command and test_command in command:
         return "test"
     return "other"
 
 
-def counts(output: str) -> dict | None:
-    """Passed and failed tests announced by the output; only these two integers are kept."""
-    output = re.sub(r"\x1b\[[0-9;]*m", "", output)
-    checker = re.findall(r"OK: self-test passed \((\d+)/\d+ mutations caught\)", output)
-    if checker:
-        return {"passed": int(checker[-1]), "failed": 0}
-    unittest = re.findall(r"^Ran (\d+) tests? in .*\n\s*(?:OK|FAILED)\b(?: \((.*)\))?",
-                          output, re.M)
+def runner_counts(output: str) -> tuple | None:
+    """(passed, failed) of a unittest, pytest, Jest or Vitest summary line."""
+    unittest = re.findall(r"^Ran (\d+) tests? in .*\n\s*(OK|FAILED)\b(?: \((.*)\))?", output, re.M)
     if unittest:
-        total, details = unittest[-1]
+        total, status, details = unittest[-1]
         detail = {name: int(n) for name, n in re.findall(r"([a-z ]+)=(\d+)(?:, )?", details)}
         failed = detail.get("failures", 0) + detail.get("errors", 0)
+        if status == "FAILED":
+            failed = max(1, failed)
         passed = int(total) - failed - detail.get("skipped", 0)  # negative with failing subtests
-        return {"passed": max(0, passed), "failed": failed}
-    # Jest and Vitest also count suites and snapshots: their "Tests" line is the one that matters
-    # pytest ends with "N failed, N passed, N errors in 0.1s"; errors elsewhere are just prose
-    pytest = re.findall(r"^(?:=+ )?\d+ (?:failed|passed|skipped|errors?)\b.* in \d[\d.]*s\b.*$",
+        return max(0, passed), failed
+    # pytest ends with "N failed, N passed, N errors in 0.1s"; Jest and Vitest also count suites
+    # and snapshots: their "Tests" line is the one that matters
+    lines = (re.findall(r"^(?:=+ )?\d+ (?:failed|passed|skipped|errors?)\b.* in \d[\d.]*s\b.*$",
                         output, re.M)
-    lines = pytest or re.findall(r"^[ \t]*Tests\b.*$", output, re.M)
-    summary = lines[-1] if lines else output
-    errors = re.findall(r"\b(\d+) errors?\b", summary) if pytest else []
-    passed = re.findall(r"\b(\d+) passed\b", summary)
-    failed = re.findall(r"\b(\d+) failed\b", summary)
-    if not passed and not failed and not errors:
+             or re.findall(r"^[ \t]*Tests:?[ \t]+\d+ (?:failed|passed|skipped|todo)\b.*$", output, re.M))
+    if not lines:
         return None
-    return {"passed": int(passed[-1]) if passed else 0,
-            "failed": sum(int(found[-1]) for found in (failed, errors) if found)}
+    passed, failed, errors = (re.findall(rf"\b(\d+) {word}\b", lines[-1])
+                              for word in ("passed", "failed", "errors?"))
+    if not (passed or failed or errors):
+        return None
+    return (int(passed[-1]) if passed else 0,
+            sum(int(found[-1]) for found in (failed, errors) if found))
+
+
+def check_counts(output: str, command: str, executed: bool) -> tuple | None:
+    """(passed, failed) of check.py. When it was executed, anything short of success is a failure."""
+    self_passed = re.findall(r"^OK: self-test passed \((\d+)/\d+ mutations caught\)", output, re.M)
+    failures = re.findall(r"^(\d+) problem\(s\)$|^self-test FAILED \((\d+)/", output, re.M)
+    failed = sum(int(problems or missed) for problems, missed in failures)
+    if executed and not failed:
+        failed = len(re.findall(r"^(?:FAIL |self-test needs )", output, re.M))
+        if "--self-test" in command and not self_passed:
+            failed = max(1, failed)
+    if not (failed or self_passed or re.search(r"^OK: all checks pass$", output, re.M)):
+        return None
+    return sum(map(int, self_passed)), failed
+
+
+def counts(output: str, command: str, label: str) -> dict | None:
+    """Passed and failed tests announced by summary lines; only these two integers are kept."""
+    output = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    # both can be there, as in "check.py docs && npm test"
+    found = [c for c in (runner_counts(output), check_counts(output, command, label == "check")) if c]
+    if not found:
+        return None
+    return {"passed": sum(p for p, _ in found), "failed": sum(f for _, f in found)}
 
 
 def fact(event: dict, project: Path, state: dict, redact) -> tuple | None:
@@ -102,7 +126,7 @@ def fact(event: dict, project: Path, state: dict, redact) -> tuple | None:
     if tool == "Bash" and isinstance(command, str):
         # from the raw command, before redaction; a background command has not finished yet
         label = "other" if event["background"] else tag(command, state.get("test_command"))
-        found = counts(event["output"]) if label != "other" else None
+        found = counts(event["output"], command, label) if label != "other" else None
         return "command", {
             "command": redact(command), "exit_code": event["exit_code"], "ok": event["ok"] and not (found and found["failed"]),
             "tag": label, "agent_id": agent_id,
@@ -123,6 +147,7 @@ def record(raw: bytes) -> None:
     project = os.environ.get("CLAUDE_PROJECT_DIR")
     payload = None
     if not project:
+        # without the env var, only the payload says where to look: parse it before the fast path
         payload = json.loads(raw)
         project = payload.get("cwd") or os.getcwd()
     # fast path: nothing else is loaded or parsed outside a Marcel project

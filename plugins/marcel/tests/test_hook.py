@@ -28,12 +28,13 @@ class HookTest(unittest.TestCase):
         if changes:
             mj.update_state(self.p, **changes)
 
-    def hook(self, payload):
+    def hook(self, payload, env=None, cwd=None):
         """Run the hook as Claude Code does; it must always succeed silently."""
         raw = payload if isinstance(payload, str) else json.dumps(payload)
         done = subprocess.run(
             [sys.executable, str(HOOK)], input=raw.encode(), capture_output=True, timeout=10,
-            env={**os.environ, "CLAUDE_PROJECT_DIR": str(self.p)}, cwd=str(self.p),
+            env=env or {**os.environ, "CLAUDE_PROJECT_DIR": str(self.p)},
+            cwd=str(cwd or self.p),
         )
         self.assertEqual((done.returncode, done.stdout, done.stderr), (0, b"", b""))
 
@@ -66,13 +67,12 @@ class HookTest(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 0.5)
         self.assertFalse((self.p / ".marcel").exists())
 
-        with self.subTest("project from the payload cwd without CLAUDE_PROJECT_DIR"):
-            self.start_run()
-            env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
-            with tempfile.TemporaryDirectory() as elsewhere:
-                subprocess.run([sys.executable, str(HOOK)], input=json.dumps(self.bash("true")).encode(),
-                               capture_output=True, timeout=10, env=env, cwd=elsewhere, check=True)
-            self.assertEqual(self.last_fact()[1]["command"], "true")
+    def test_project_from_payload_cwd(self):
+        self.start_run()
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+        with tempfile.TemporaryDirectory() as elsewhere:
+            self.hook(self.bash("true"), env=env, cwd=elsewhere)
+        self.assertEqual(self.last_fact()[1]["command"], "true")
 
     def test_inert_when_stopped(self):
         self.start_run(status="stopped_after_specs")
@@ -108,7 +108,7 @@ class HookTest(unittest.TestCase):
         self.hook(self.bash(CHECK, stdout="OK: all checks pass\n", agent_id="a1"))
         self.assertEqual(self.last_fact(), ("command", {
             "command": CHECK, "exit_code": 0, "ok": True, "tag": "check",
-            "agent_id": "a1", "counts": None,
+            "agent_id": "a1", "counts": {"passed": 0, "failed": 0},
         }))
 
     def test_bash_failure(self):
@@ -153,6 +153,10 @@ class HookTest(unittest.TestCase):
             "errors outside the summary": ("handles 1 error\n3 passed in 0.1s", (3, 0)),
             "self-test": ("OK: self-test passed (14/14 mutations caught)", (14, 0)),
             "silent": ("done", None),
+            "no summary line": ("retried: 2 passed through proxy", None),
+            "prose starting with Tests": ("Tests of the proxy: 2 passed", None),
+            "unittest unexpected success": ("Ran 3 tests in 0.1s\n\nFAILED (unexpected successes=1)", (2, 1)),
+            "bare FAILED": ("Ran 3 tests in 0.1s\n\nFAILED", (2, 1)),
         }
         for name, (output, expected) in cases.items():
             with self.subTest(name):
@@ -178,6 +182,7 @@ class HookTest(unittest.TestCase):
     def test_check_tag_needs_an_execution(self):
         self.start_run()
         executed = [
+            "cat <<EOF > notes\nhello\nEOF\npython3 check.py docs", "python3 check.py d <<EOF\ny\nEOF",
             CHECK, "python scripts/check.py", "cd docs && /usr/bin/python3.12 -I ../check.py .",
             'python3 -I "/My Plugins/scripts/check.py" docs/specs', "LANG=C python3 -W error check.py",
         ]
@@ -185,6 +190,8 @@ class HookTest(unittest.TestCase):
             "cat check.py", "grep -n python check.py", "grep python3 skills/check.py",
             "echo python3 check.py", "python3 -m py_compile check.py", "python3 other.py check.py",
             "python3 my-check.py",
+            "cat <<EOF\npython3 check.py\nEOF", "cat > ci.sh <<-'END'\n\tpython3 check.py\n\tEND",
+            "cat <<EOF\npython3 check.py",
         ]
         for tag, commands in (("check", executed), ("other", read)):
             for command in commands:
@@ -199,6 +206,26 @@ class HookTest(unittest.TestCase):
         self.assertEqual((data["tag"], data["ok"], data["exit_code"]), ("test", False, 0))
         self.hook(self.bash("npm test | tail -5", stdout="Tests: 5 passed"))
         self.assertIs(self.last_fact()[1]["ok"], True)
+
+    def test_check_output_decides_ok(self):
+        self.start_run()
+        piped, self_test = CHECK + " | tail -3", CHECK + " --self-test | tail -3"
+        cases = [
+            (piped, "FAIL a\nFAIL b\n2 problem(s)", (0, 2)),
+            (piped, "FAIL 01-prd.md: placeholder", (0, 1)),
+            (piped, "OK: all checks pass", (0, 0)),
+            (self_test, "OK: self-test passed (5/5 mutations caught)", (5, 0)),
+            (self_test, "self-test FAILED (2/5 mutations not caught)", (0, 2)),
+            (self_test, "FAIL checker catches: empty file\nOK   checker catches: x", (0, 1)),
+            (self_test, "self-test needs a passing baseline; fix the documents first", (0, 1)),
+            (self_test, "", (0, 1)),
+        ]
+        for command, output, (passed, failed) in cases:
+            with self.subTest(output=output):
+                self.hook(self.bash(command, stdout=output))
+                data = self.last_fact()[1]
+                self.assertEqual((data["counts"], data["ok"]),
+                                 ({"passed": passed, "failed": failed}, not failed))
 
     def test_background_command_is_not_a_proof(self):
         self.start_run(test_command="npm test")

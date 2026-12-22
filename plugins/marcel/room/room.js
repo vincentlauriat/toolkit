@@ -144,7 +144,7 @@ function renderRail() {
 }
 
 function renderTeam() {
-  const team = view.team.map((m, i) => ({ ...m, active: i === 0 ? m.active && !view.stopped : m.active }));
+  const team = view.team; // a stopped run already has nobody at work (model.js)
   region("team", [lang, team], (mark) => {
     $("members").replaceChildren(...team.map((member) => {
       const marcel = member.id === "marcel";
@@ -203,14 +203,17 @@ function checkWording(check) {
 function stoppedPanel(specsDir) {
   const written = view.docs.filter((d) => d.state === "written").length;
   const check = latestCheck();
+  const early = view.stoppedEarly;
+  // with nothing written, there is nothing a check could say
+  const wording = early && !written ? null : tr(checkWording(check));
   return h("div", { class: "stopped", role: "note" },
     h("span", { class: "stopped-icon", "aria-hidden": "true" }, h("i"), h("i")),
     h("div", {},
-      h("h3", {}, tr("stopped")),
-      h("p", {}, tr("stopped.produced", { n: written }), " ", tr(checkWording(check))),
+      h("h3", {}, tr(early ? "stopped.early" : "stopped")),
+      h("p", {}, tr("stopped.produced", { n: written }), ...(wording ? [" ", wording] : [])),
       // the folder is drawn as a fact: it is where the files were really written
       written ? h("p", {}, ...trNodes("stopped.where", { dir: h("code", { class: "fact" }, `${specsDir}/`) })) : null,
-      h("p", { class: "stopped-next" }, tr("stopped.next"))));
+      early ? null : h("p", { class: "stopped-next" }, tr("stopped.next"))));
 }
 
 function interview(mark) {
@@ -288,7 +291,8 @@ function renderStage() {
   const n = selected ?? view.chapter;
   const live = n === view.chapter;
   const specsDir = snapshotState?.specs_dir || "docs/specs";
-  const slice = [lang, n, view.chapter, view.stopped, view.rounds, view.docs, latestCheck(), live, specsDir];
+  const slice = [lang, n, view.chapter, view.stopped, view.stoppedEarly, view.rounds, view.docs, latestCheck(), live,
+    specsDir];
   region("stage", slice, (mark) => {
     const parts = [stageHeader(n)];
     if (view.stopped && live) parts.push(stoppedPanel(specsDir));
@@ -437,7 +441,17 @@ async function boot() {
     return;
   }
   render();
+  forgetKey();
   openStream();
+}
+
+// The key in the address bar would end up in the history and in shared screenshots. The snapshot
+// request above carried no key: its success proves the cookie works, so a reload still does.
+function forgetKey() {
+  const url = new URL(location.href);
+  if (!url.searchParams.has("key")) return;
+  url.searchParams.delete("key");
+  history.replaceState(history.state, "", url.pathname + url.search + url.hash);
 }
 
 boot();

@@ -119,8 +119,14 @@ export function reduce(snapshotState, events) {
     if (Object.hasOwn(byType, event.type)) byType[event.type](event.data, event.seq);
   }
 
-  const member = (id, key, role, active) =>
-    ({ id, role, active, doing: active ? doing.get(key) ?? null : null });
+  // any status but "active" ends the run (stopped_after_specs, stopped_early…), and so does a
+  // stop narration not followed by a resuming one
+  const stopped = status !== "active" || stopSeq > resumeSeq;
+  // a stopped run has nobody at work, whatever its last agent event said
+  const member = (id, key, role, running) => {
+    const active = running && !stopped;
+    return { id, role, active, doing: active ? doing.get(key) ?? null : null };
+  };
 
   // only a fact makes a document written; a later narration means it is being rewritten
   const docState = ({ toldSeq, writtenSeq }) => {
@@ -134,7 +140,7 @@ export function reduce(snapshotState, events) {
     status,
     rail: CHAPTERS.map((n) => ({ n, state: railState(n, chapter) })),
     team: [
-      member("marcel", null, "marcel", status === "active"),
+      member("marcel", null, "marcel", true),
       ...[...agents].map(([id, { role, active }]) => member(id, id, role, active)),
     ],
     rounds: [...rounds.values()].sort((a, b) => a.n - b.n),
@@ -142,7 +148,9 @@ export function reduce(snapshotState, events) {
     proofs: proofs.reverse(),
     coach,
     decision,
-    stopped: status === "stopped_after_specs" || stopSeq > resumeSeq,
+    stopped,
+    // stopped before the end, as opposed to the pause after the specifications
+    stoppedEarly: status !== "active" && status !== "stopped_after_specs",
     // seq of the last file_write of a spec file: a check older than it did not see the current text
     specsWrittenSeq: docs.reduce((last, doc) => (doc.writtenSeq > (last ?? -Infinity) ? doc.writtenSeq : last), null),
   };

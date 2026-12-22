@@ -143,6 +143,31 @@ test("stopped", () => {
   assert.equal(view.team[0].active, false);
 });
 
+test("any status other than active is a stopped run, early or after the specs", () => {
+  for (const status of ["stopped_early", "stopped_after_specs", "something_else"]) {
+    const view = reduce(state({ status }), []);
+    assert.equal(view.stopped, true, status);
+    assert.equal(view.stoppedEarly, status !== "stopped_after_specs", status);
+  }
+  assert.equal(reduce(state(), [narration("stop", { reason: "early" })]).stoppedEarly, false);
+  assert.equal(reduce(null, []).stopped, false);
+});
+
+test("nobody shows as working once the run is stopped", () => {
+  const running = [
+    fact("agent_start", { agent_id: "a1", agent_type: "writer" }),
+    command("other", { agent_id: "a1" }),
+  ];
+  for (const [label, view] of [
+    ["status", reduce(state({ status: "stopped_early" }), running)],
+    ["stop narration", reduce(state(), [...running, narration("stop", { reason: "pause" })])],
+  ]) {
+    assert.deepEqual(view.team.map((m) => [m.id, m.active, m.doing]),
+      [["marcel", false, null], ["a1", false, null]], label);
+  }
+  assert.equal(reduce(state(), running).team[1].active, true);
+});
+
 test("unknown or malformed entries are ignored, and inputs are left untouched", () => {
   const junk = [
     null, 3, "x", {}, { kind: "fact" }, fact("command", null), fact("mystery", {}),

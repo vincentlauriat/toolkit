@@ -74,6 +74,47 @@ Markers go in description, status or task cells — **never in a name cell** (fe
 
 **Output folder: `docs/specs/`** (create it). Exception: if the numbered files already exist at the project root, keep them there.
 
+## Control room
+
+A local web page that shows the run as it happens. You only *narrate* what you tell the user; agents, written files and check results are recorded by the plugin itself. It is optional and best-effort: if `python3` is missing or any command below fails, say so in one line, skip every control room call for the rest of the run and carry on. The interview never waits for it.
+
+`<skill-dir>` is the directory holding this file; `<project>` is the absolute path of the folder the session was opened in (not a subfolder). Do not add `-I` to these commands.
+
+**Start**, in every mode, once Step 0 has picked it and before the first interview question (in Portuguese with no variant signal, ask the variant first):
+
+```bash
+python3 "<skill-dir>"/../../runtime/marcel_journal.py init --project "<project>" --lang fr --mode new
+python3 "<skill-dir>"/../../runtime/marcel_server.py start --project "<project>" --open
+```
+
+- `--lang` is exactly `fr`, `en`, `pt-BR` or `pt-PT`, from the conversation language; any other language → `en`. `--mode` is `new`, `existing`, `evolution` or `update`. Add `--specs-dir .` when the documents are at the project root.
+- Tell the user in one line, in their language, that a page opened to show what happens, and give the `url` that `start` prints in case it did not. Never show the key anywhere else: do not quote the other output of these commands.
+- **A run already there** (`<project>/.marcel/state.json` exists): read its `status` first, because `init` sets it back to `active`. `init` resumes the run and ignores its flags; `start` reuses or restarts the server. If the status was `active`, continue where it was. Otherwise this is a new pass: run `marcel_journal.py set lang=… mode=… specs_dir=… --project "<project>"`, then `chapter 1` (New app) or `chapter 2`.
+
+**Narrate** (the same words the user got, never new ones, never a secret):
+
+```bash
+python3 "<skill-dir>"/../../runtime/marcel_journal.py narrate round --project "<project>" --data '{"n":1,"title":"L’idée","summary":["Une liste de courses partagée en famille"]}'
+python3 "<skill-dir>"/../../runtime/marcel_journal.py narrate coach --project "<project>" --data '{"text":"Une hypothèse, c’est un choix que je fais et que vous pouvez changer."}'
+python3 "<skill-dir>"/../../runtime/marcel_journal.py narrate decision --project "<project>" --data '{"question":"Je génère ?"}'
+python3 "<skill-dir>"/../../runtime/marcel_journal.py chapter 2 --project "<project>"
+python3 "<skill-dir>"/../../runtime/marcel_journal.py narrate doc --project "<project>" --data '{"file":"01-prd.md","title":"Produit"}'
+```
+
+- `--data` is one JSON object between single quotes: write every apostrophe inside it as `’`, or the command breaks.
+- `round`: `n` is 1–4 and `summary` is a list of strings. `coach`: once per notion, the first time you introduce it. `doc`: `file` is exactly one of the seven file names of the table above.
+- Never narrate that a check passed: only the recorded `check.py` runs show that.
+
+**End**, once every file is written and checked:
+
+```bash
+python3 "<skill-dir>"/../../runtime/marcel_journal.py set status=stopped_after_specs --project "<project>"
+python3 "<skill-dir>"/../../runtime/marcel_journal.py narrate stop --project "<project>" --data '{"reason":"after_specs"}'
+python3 "<skill-dir>"/../../runtime/marcel_server.py start --project "<project>"
+```
+
+Leave the server running (it stops by itself after 4 idle hours). The last command prints its `url` and `pid`: give both in the closing report, with the stop command, paths filled in: `python3 "<skill-dir>"/../../runtime/marcel_server.py stop --project "<project>"`.
+
 ## Step 0 — Pick the mode
 
 Look at the working directory and the invocation args before asking anything.
@@ -87,6 +128,8 @@ Look at the working directory and the invocation args before asking anything.
 ## Interview (New app)
 
 Ask in the user's language. Use `AskUserQuestion` for choices (max 4 questions per call, 2–4 options each, recommended option first with "(Recommandé)"), plain chat for open answers. (Existing project and Evolution modes derive these rounds from the code instead — see below.)
+
+*Control room:* start it before round 1; after each round is answered, `narrate round` with the round's title and your one-line reflection.
 
 - **Skip what is already known.** Before each round, drop questions answered by the invocation args, earlier free-text answers (e.g. "pour moi et ma famille" answers Audience), or existing project files.
 - **"Je ne sais pas / propose"** is always acceptable: pick the option yourself, no follow-up question, and flag it as an assumption. In `AskUserQuestion` the automatic *Autre* field carries it: end the first question of each call with « Pas sûr ? Prenez la recommandée. » (once per call, not on every question)
@@ -115,6 +158,8 @@ Not asked, derived: the app's interface language (the conversation language and 
 
 Document what is there instead of imagining it.
 
+*Control room (also for Evolution):* right after starting it, run `chapter 2` and one `narrate coach` line saying you are reading the code first. The exploration subagent shows up on the page by itself.
+
 1. **Read the code first.** For anything beyond a small repo, delegate to an exploration subagent: stack and versions, entry points, screens/routes, data model, external services, auth, tests, CI, release process. Also read the README and any existing docs.
 2. **Derive rounds 1–4 from the code**, then ask only what the code cannot tell: the real goal and success metric, the audience, what is intentionally out of scope, planned features. Facts from the code get the *observed* marker with the file path; anything inferred gets the *assumption* marker.
 3. **Priorities.** The PRD features table gets a status column **before** the priority: `feature | benefit | status | priority` — the priority stays the last cell (the checker reads it there). Shipped features get P0 or P1; planned features follow the normal P0–P2 rules.
@@ -138,6 +183,8 @@ Everything in *Existing project mode* applies (read the code first, *observed* m
 
 Specs exist; do not re-run the interview.
 
+*Control room:* start it, run `chapter 2` and one `narrate coach` line saying you are reading what exists; `narrate doc` only for the files you edit.
+
 1. Read all seven files. Ask once via `AskUserQuestion` (multiSelect): *Ajouter/modifier une fonctionnalité* / *Changement technique* / *Resynchroniser avec le code* / *Autre*, then one plain-chat question on the details.
 2. Run the *Confirmation* step on the **delta only**: what changes, what ripples into other documents, new contradictions.
    Re-run every Confirmation check on the delta, including: can the success metric still be measured, and does shipped code contradict the specs' intent (privacy, access, storage)? Document what the code does, and open a task or an open question for each gap.
@@ -160,7 +207,11 @@ Present, in ≤25 lines:
 
 Then ask "Je génère ?" via `AskUserQuestion` (Générer / Corriger quelque chose).
 
+*Control room:* `narrate decision` with that question, just before asking it.
+
 ## Writing
+
+*Control room:* run `chapter 2` when writing starts, with one `narrate coach` on what a spec is. Before each file, `narrate doc` in its own call, finished before the write starts; write with `Write`/`Edit`, not through the shell, so the page sees the file.
 
 1. Write in dependency order: PRD → TRD → UserFlows → DesignBrief → DataModel → ImplementationPlan, then **`00-overview.md` last** (numbered 0 because it is read first, written last: it only summarises the other six and adds no new fact). Reuse PRD feature names, entity names and screen names verbatim in every later doc.
 2. Flag your own choices with the *assumption* marker: per value when the user answered the rest of the section; once at the section heading when the whole section is yours (e.g. a DesignBrief when the user gave no reference or brand).
@@ -179,6 +230,8 @@ Run the shipped checker — do not rewrite it, do not use grep:
 python3 -I <skill-dir>/check.py <output-folder>
 python3 -I <skill-dir>/check.py <output-folder> --self-test
 ```
+
+*Control room:* run the two commands as two separate Bash calls, and both again after any fix; then do the **End** steps.
 
 `<skill-dir>` is the directory holding this file. The checker verifies:
 - the 7 files exist and are non-empty;

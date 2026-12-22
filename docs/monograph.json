@@ -106,9 +106,9 @@
       "h": "/marcel",
       "p": [
         {
-          "en": "<b>Marcel</b> — frame an app before coding: a new idea (greenfield) or an existing codebase (brownfield), as a one-page overview plus six consistent documents written in <code>docs/specs/</code>.",
-          "fr": "<b>Marcel</b> — cadrer une app avant de coder : une idée neuve (greenfield) ou un code existant (brownfield), en une présentation d'une page et six documents cohérents écrits dans <code>docs/specs/</code>.",
-          "zh": "<b>Marcel</b>——寫程式之前先框定 App：全新構想或既有程式碼，在 <code>docs/specs/</code> 中產出一頁總覽與六份彼此一致的文件。"
+          "en": "<b>Marcel</b> — frame an app before coding: a new idea (greenfield) or an existing codebase (brownfield), as a one-page overview plus six consistent documents written in <code>docs/specs/</code>. A live local control room shows the run as it happens.",
+          "fr": "<b>Marcel</b> — cadrer une app avant de coder : une idée neuve (greenfield) ou un code existant (brownfield), en une présentation d'une page et six documents cohérents écrits dans <code>docs/specs/</code>. Une salle de contrôle locale montre la séance en direct.",
+          "zh": "<b>Marcel</b>——寫程式之前先框定 App：全新構想或既有程式碼，在 <code>docs/specs/</code> 中產出一頁總覽與六份彼此一致的文件。本機控制室即時呈現整個過程。"
         },
         {
           "en": "Greenfield starts with a short interview (four rounds, multiple-choice where possible). Brownfield reads the code first, documents what is there with the file each fact comes from, and turns the plan into an evolution plan. Existing specs are updated in place.",
@@ -317,9 +317,9 @@
                 "zh": "需求"
               },
               "p": {
-                "en": "<code>python3</code> for the checker. Optional: <code>mmdc</code> (mermaid-cli) to render the Mermaid diagrams.",
-                "fr": "<code>python3</code> pour le script de contrôle. En option : <code>mmdc</code> (mermaid-cli) pour dessiner les diagrammes Mermaid.",
-                "zh": "檢查腳本需要 <code>python3</code>。選用：<code>mmdc</code>（mermaid-cli）以繪製 Mermaid 圖表。"
+                "en": "<code>python3</code> for the checker. Mermaid diagrams are checked statically; render them yourself with <code>mmdc</code> (mermaid-cli) if you want images.",
+                "fr": "<code>python3</code> pour le script de contrôle. Les diagrammes Mermaid sont vérifiés statiquement ; dessinez-les vous-même avec <code>mmdc</code> (mermaid-cli) si vous voulez des images.",
+                "zh": "檢查腳本需要 <code>python3</code>。Mermaid 圖表只做靜態檢查；若需要圖片，可自行用 <code>mmdc</code>（mermaid-cli）繪製。"
               }
             }
           ]

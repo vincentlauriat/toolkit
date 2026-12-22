@@ -2,6 +2,7 @@
 
 Claude Code asks once per project to allow this tool, where a Bash command would ask on every call.
 It never stops on bad input: a malformed request gets an error, a message without an id no reply.
+Requests are answered one at a time: a long call (the checker's self-test) delays the next one.
 """
 import json
 import os
@@ -54,9 +55,10 @@ def call(params):
             encoding="utf-8", errors="replace", cwd=cwd if cwd and os.path.isdir(cwd) else None,
         )
     except subprocess.TimeoutExpired:
-        return _result(f"timed out after {TIMEOUT} s", True)
+        # an "Exit code" first line, as for a failed script: the hook reads it in any response shape
+        return _result(f"Exit code 124\ntimed out after {TIMEOUT} s", True)
     except OSError as error:
-        return _result(f"could not run {action}: {error}", True)
+        return _result(f"Exit code 127\ncould not run {action}: {error}", True)
     out = "\n".join(part for part in (done.stdout.strip(), done.stderr.strip()) if part)
     if done.returncode:
         # the first line of a failed Bash call, so the hook reads both alike

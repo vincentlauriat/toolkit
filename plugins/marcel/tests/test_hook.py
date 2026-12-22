@@ -404,6 +404,12 @@ class HookTest(unittest.TestCase):
                "other", False, 1, None) for shape in (str, block_list)),
             # an error message of the tool itself proves nothing
             (self.room("check", ["/p/docs/specs"], error="timed out after 120 s"), "other", False, None, None),
+            # the server's own timeout and launch errors carry an exit code: a failed check, as the
+            # same exit codes are through Bash, never a green run
+            *((self.room("check", ["/p/docs/specs"], shape("Exit code 124\ntimed out after 120 s")),
+               "check", False, 124, None) for shape in (str, block_list)),
+            (self.room("check", ["/p/docs/specs"], block_list("Exit code 127\ncould not run check: x")),
+             "check", False, 127, None),
             (self.room("check", ["/p/docs/specs"], "nothing we know"), "other", True, 0, None),
         ]
         for payload, tag, ok, exit_code, found in cases:

@@ -80,10 +80,12 @@ def fields(payload: dict) -> dict:
         if not response.get("interrupted"):
             exit_code, ok = 0, True
         output = f"{response.get('stdout') or ''}\n{response.get('stderr') or ''}"
+    # the room server starts its text with this line only when the script exited non-zero,
+    # which a response shape without `isError` would otherwise hide
     first_line = (re.match(r"Exit code (\d+)[^\n]*\n?", output)
-                  if event == "PostToolUseFailure" or (room and not ok) else None)
+                  if event == "PostToolUseFailure" or room else None)
     if first_line:
-        exit_code, output = int(first_line[1]), output[first_line.end():]
+        exit_code, ok, output = int(first_line[1]), False, output[first_line.end():]
 
     return {
         "event": event, "tool": tool,

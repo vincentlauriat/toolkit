@@ -376,6 +376,10 @@ class HookTest(unittest.TestCase):
 
     def test_room_check_failures(self):
         self.start_run()
+
+        def block_list(text):
+            return [{"type": "text", "text": text}]
+
         cases = [
             # a failing check comes back as an error result, on either event
             (self.room("check", ["/p/docs/specs"], {"content": [{"type": "text", "text":
@@ -391,6 +395,13 @@ class HookTest(unittest.TestCase):
             (self.room("check", ["--help"], error="Exit code 1\n" + REAL_USAGE), "other", False, 1, None),
             (self.room("check", ["a", "b"], {"content": [{"type": "text", "text":
                        "Exit code 1\n" + REAL_USAGE}], "isError": True}), "other", False, 1, None),
+            # the same failures in response shapes that carry no isError flag
+            *((self.room("check", ["/p/docs/specs"], shape("Exit code 1\nFAIL a\n2 problem(s)")),
+               "check", False, 1, {"passed": 0, "failed": 2}) for shape in (str, block_list)),
+            *((self.room("check", ["/p/docs/specs"], shape("Exit code 1\nTraceback (most recent call last):")),
+               "check", False, 1, None) for shape in (str, block_list)),
+            *((self.room("check", ["--help"], shape("Exit code 1\n" + REAL_USAGE)),
+               "other", False, 1, None) for shape in (str, block_list)),
             # an error message of the tool itself proves nothing
             (self.room("check", ["/p/docs/specs"], error="timed out after 120 s"), "other", False, None, None),
             (self.room("check", ["/p/docs/specs"], "nothing we know"), "other", True, 0, None),

@@ -139,6 +139,12 @@ A local web page that shows the run as it happens. You only *narrate* what you t
 
 Leave the server running (it stops by itself after 4 idle hours). `start` prints its `url` and `pid`: give both in the closing report, with the command the user can type to stop it, paths filled in: `python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_server.py stop --project "<project>"`.
 
+If the user asks you to stop it, make this call yourself:
+
+```json
+{"action": "server", "args": ["stop", "--project", "<project>"]}
+```
+
 ## Step 0 — Pick the mode
 
 Look at the working directory and the invocation args before asking anything.

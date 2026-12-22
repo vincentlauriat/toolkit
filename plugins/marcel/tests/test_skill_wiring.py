@@ -1,3 +1,4 @@
+import json
 import re
 import shlex
 import sys
@@ -9,10 +10,14 @@ SKILL_DIR = ROOT / "skills" / "marcel"
 SKILL = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
 sys.path.insert(0, str(ROOT / "runtime"))
 
+import marcel_hook  # noqa: E402
 import marcel_journal  # noqa: E402
+import marcel_mcp  # noqa: E402
 import marcel_server  # noqa: E402
 
 PARSERS = {"marcel_journal.py": marcel_journal.build_parser, "marcel_server.py": marcel_server.build_parser}
+SCRIPT_OF = {"journal": "marcel_journal.py", "server": "marcel_server.py"}
+ROOM_TOOL = "mcp__plugin_marcel_room__room"
 # the data keys of each narration (room/model.js; `reason` is only journaled)
 DATA_KEYS = {
     "round": {"n", "title", "summary"}, "coach": {"text"}, "decision": {"question"},
@@ -33,32 +38,44 @@ def allowed_tools():
 
 def rule_matches(rule: str, command: str) -> bool:
     """Bash(...) rule semantics of Claude Code: `*` matches any text; a trailing ` *` also the bare command."""
-    pattern = re.fullmatch(r"Bash\((.*)\)", rule)[1]
+    bash = re.fullmatch(r"Bash\((.*)\)", rule)
+    if not bash:
+        return False  # a tool rule (the MCP tool) never allows a Bash command
+    pattern = bash[1]
     regex = re.escape(pattern).replace(r"\*", ".*")
     if pattern.endswith(" *"):
         regex = regex[: -len(r"\ .*")] + r"(?: .*)?"
     return re.fullmatch(regex, command, re.S) is not None
 
 
+def room_calls(text=SKILL):
+    """(action, args) of every `room` tool call of the json code blocks, one call per line."""
+    blocks = re.findall(r"^```json\n(.*?)^```", text, re.M | re.S)
+    calls = [json.loads(line) for line in "".join(blocks).splitlines()]
+    for call in calls:
+        assert set(call) == {"action", "args"}, call
+    return [(call["action"], call["args"]) for call in calls]
+
+
+def fallback_commands():
+    """The Bash command of each action, from the fallback table of the Control room section."""
+    return dict(re.findall(r"(?m)^\| `(\w+)` \| `(python3 [^`]*)` \|$", SKILL))
+
+
 def prescribed_commands():
-    """Every command line SKILL.md has Claude run with the skill's scripts, as written."""
-    blocks = re.findall(r"^```bash\n(.*?)^```", SKILL, re.M | re.S)
-    lines = [line for line in "".join(blocks).splitlines() if SKILL_VAR in line]
+    """Every Bash command SKILL.md may have Claude run with the skill's scripts: the fallback of each
+    `room` call, as the table builds it, and the commands written out in full."""
+    fallback = fallback_commands()
+    derived = [f"{fallback[action]} {shlex.join(args)}" for action, args in room_calls()]
     inline = re.findall(r"`(python3 [^`]*" + re.escape(SKILL_VAR) + r"[^`]*)`", SKILL)
-    return lines + inline
+    return derived + [command for command in inline if command not in fallback.values()]
 
 
 def control_room_commands():
-    """(script, argv) of every runtime command of the Control room code blocks, placeholders filled."""
+    """(script, argv) of every runtime call of the Control room code blocks, placeholders filled."""
     section = SKILL.split("\n## Control room\n")[1].split("\n## ")[0]
-    blocks = re.findall(r"^```bash\n(.*?)^```", section, re.M | re.S)
-    commands = []
-    for line in "".join(blocks).splitlines():
-        line = line.replace(SKILL_VAR, str(SKILL_DIR)).replace("<project>", "/tmp/a project")
-        python, path, *argv = shlex.split(line)
-        assert python == "python3", line
-        commands.append((Path(path).name, argv))
-    return commands
+    return [(SCRIPT_OF[action], [a.replace("<project>", "/tmp/a project") for a in args])
+            for action, args in room_calls(section)]
 
 
 class SkillWiringTest(unittest.TestCase):
@@ -66,10 +83,31 @@ class SkillWiringTest(unittest.TestCase):
         self.assertRegex(SKILL, r"(?m)^## Control room$")
 
     def test_mentions_the_calls(self):
-        for needle in ("marcel_journal.py init", "marcel_server.py start", "narrate round",
-                       "narrate doc", "chapter 2", "stopped_after_specs"):
+        made = {(script, " ".join(argv[:2])) for script, argv in control_room_commands()}
+        for script, needle in (("marcel_journal.py", "init --project"), ("marcel_server.py", "start --project"),
+                               ("marcel_journal.py", "narrate round"), ("marcel_journal.py", "narrate doc"),
+                               ("marcel_journal.py", "chapter 2"),
+                               ("marcel_journal.py", "set status=stopped_after_specs")):
             with self.subTest(needle=needle):
-                self.assertIn(needle, SKILL)
+                self.assertIn((script, needle), made)
+
+    def test_room_calls_match_the_tool(self):
+        """Every call SKILL.md prescribes is one the server accepts, under the name the hook watches."""
+        actions = set(marcel_mcp.TOOL["inputSchema"]["properties"]["action"]["enum"])
+        calls = room_calls()
+        self.assertEqual({action for action, _ in calls}, actions)
+        for action, args in calls:
+            with self.subTest(action=action, args=args):
+                self.assertTrue(all(isinstance(a, str) for a in args))
+        self.assertEqual(set(fallback_commands()), actions)
+        self.assertEqual(marcel_hook.ROOM_TOOL, ROOM_TOOL)
+        self.assertEqual(f"mcp__plugin_marcel_{next(iter(json.loads((ROOT / '.mcp.json').read_text())['mcpServers']))}"
+                         f"__{marcel_mcp.TOOL['name']}", ROOM_TOOL)
+        self.assertIn(f"select:{ROOM_TOOL}", SKILL)  # a deferred tool is loaded, not taken as absent
+
+    def test_checks_go_through_the_tool(self):
+        checks = [args for action, args in room_calls() if action == "check"]
+        self.assertEqual(checks, [["<output-folder>"], ["<output-folder>", "--self-test"]])
 
     def test_runtime_paths_exist(self):
         paths = set(re.findall(r"(?:\.\./)*runtime/\w+\.py", SKILL))
@@ -96,7 +134,7 @@ class SkillWiringTest(unittest.TestCase):
 
     def test_allowed_tools_cover_every_prescribed_command(self):
         rules, commands = allowed_tools(), prescribed_commands()
-        self.assertGreaterEqual(len(commands), 15)
+        self.assertGreaterEqual(len(commands), 16)
         self.assertNotIn("<skill-dir>", SKILL)
         for command in commands:
             with self.subTest(command=command):
@@ -107,11 +145,12 @@ class SkillWiringTest(unittest.TestCase):
     def test_allowed_tools_stay_narrow(self):
         rules = allowed_tools()
         self.assertEqual(rules, [
+            ROOM_TOOL,
             f'Bash(python3 "{SKILL_VAR}"/../../runtime/marcel_journal.py *)',
             f'Bash(python3 "{SKILL_VAR}"/../../runtime/marcel_server.py *)',
             f'Bash(python3 -I "{SKILL_VAR}"/check.py *)',
         ])
-        for rule in rules:
+        for rule in rules[1:]:
             self.assertEqual(rule.count("*"), 1, rule)  # only the trailing wildcard
             self.assertTrue(rule.endswith(" *)"), rule)
         for command in ("python3 -c 'import os'", "python3 /tmp/marcel_journal.py init",

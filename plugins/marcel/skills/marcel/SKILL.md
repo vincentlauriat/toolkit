@@ -2,6 +2,7 @@
 name: marcel
 description: Use when the user wants to frame, specify or kick off an app or product — a new idea, an existing codebase to document, or existing specs to update. Asks for a PRD, TRD, user flows, UI/UX design brief, data model or implementation plan, says "cadrer une app", "cahier des charges", "specs", "mettre à jour les specs", "frame an app", "write the requirements", "estruturar um app", "estruturar uma aplicação", "especificações", "documento de requisitos", "/marcel", "Marcel", or starts an empty project with only an idea.
 allowed-tools:
+  - 'mcp__plugin_marcel_room__room'
   - 'Bash(python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py *)'
   - 'Bash(python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_server.py *)'
   - 'Bash(python3 -I "${CLAUDE_SKILL_DIR}"/check.py *)'
@@ -80,17 +81,27 @@ Markers go in description, status or task cells — **never in a name cell** (fe
 
 ## Control room
 
-A local web page that shows the run as it happens. You only *narrate* what you tell the user; agents, written files and check results are recorded by the plugin itself. It is optional and best-effort: if `python3` is missing or any command below fails, say so in one line, skip every control room call for the rest of the run and carry on. The interview never waits for it.
+A local web page that shows the run as it happens. You only *narrate* what you tell the user; agents, written files and check results are recorded by the plugin itself. It is optional and best-effort: if `python3` is missing or any call below fails, say so in one line, skip every control room call for the rest of the run and carry on. The interview never waits for it.
 
-Claude Code fills in the skill directory in these commands; if it still reads as a variable, put the directory holding this file there instead. `<project>` is the absolute path of the folder the session was opened in (not a subfolder). Run the commands exactly as written, quotes included: do not add `-I` and do not rewrite them, or each one asks the user for permission.
+**The `room` tool.** Every call below goes through the plugin's `room` tool (`mcp__plugin_marcel_room__room`): one call per line, with exactly the `action` and the `args` list shown, one item per argument. If the tool is listed but not loaded yet (a deferred tool), load it first with ToolSearch: `select:mcp__plugin_marcel_room__room`. `<project>` is the absolute path of the folder the session was opened in (not a subfolder).
 
-**Start**, in every mode, once Step 0 has picked it and before the first interview question (in Portuguese with no variant signal, ask the variant first). Run all four, in this order:
+**Without the `room` tool** (claude.ai chat, a copy of this skill in `.claude/skills/`, no tool of that name listed at all), run the same calls with Bash, unchanged otherwise: the command below for the action, then each item of `args` as one shell word, `<project>` and paths in double quotes, the `--data` object in single quotes (apostrophes inside as `’`). Claude Code fills in the skill directory; if it still reads as a variable, put the directory holding this file there instead. Do not add `-I` and do not rewrite them, or each one asks the user for permission.
 
-```bash
-python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py init --project "<project>" --lang fr --mode new
-python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py set lang=fr mode=new specs_dir=docs/specs --project "<project>"
-python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py chapter 1 --project "<project>"
-python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_server.py start --project "<project>" --open
+| `action` | Bash command |
+|---|---|
+| `journal` | `python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py` |
+| `server` | `python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_server.py` |
+| `check` | `python3 -I "${CLAUDE_SKILL_DIR}"/check.py` |
+
+**Asking once.** Claude Code lets the first calls through, then asks the user once to allow the `room` tool. Just before the first `room` call made after the user's first answer, tell them once, in one plain sentence in their language: « Claude Code va vous demander une fois d’autoriser Marcel à mettre à jour sa salle de contrôle : choisissez l’option qui dit de ne plus demander, et il ne demandera plus dans ce projet. » Never repeat it; skip it when you use the Bash commands.
+
+**Start**, in every mode, once Step 0 has picked it and before the first interview question (in Portuguese with no variant signal, ask the variant first). Make all four calls, in this order:
+
+```json
+{"action": "journal", "args": ["init", "--project", "<project>", "--lang", "fr", "--mode", "new"]}
+{"action": "journal", "args": ["set", "lang=fr", "mode=new", "specs_dir=docs/specs", "--project", "<project>"]}
+{"action": "journal", "args": ["chapter", "1", "--project", "<project>"]}
+{"action": "server", "args": ["start", "--project", "<project>", "--open"]}
 ```
 
 - `lang` is exactly `fr`, `en`, `pt-BR` or `pt-PT`, from the conversation language; any other language → `en`. `mode` is `new`, `existing`, `evolution` or `update`. `specs_dir` is the output folder (`.` when the documents are at the project root). The chapter is `1` for `new`, `2` for the other modes.
@@ -99,34 +110,34 @@ python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_server.py start --project "<p
 
 **Narrate** (the same words the user got, never new ones, never a secret):
 
-```bash
-python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py narrate round --project "<project>" --data '{"n":1,"title":"L’idée","summary":["Une liste de courses partagée en famille"]}'
-python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py narrate coach --project "<project>" --data '{"text":"Une hypothèse, c’est un choix que je fais et que vous pouvez changer."}'
-python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py narrate decision --project "<project>" --data '{"question":"Je génère ?"}'
-python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py chapter 2 --project "<project>"
-python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py narrate doc --project "<project>" --data '{"file":"01-prd.md","title":"Produit"}'
+```json
+{"action": "journal", "args": ["narrate", "round", "--project", "<project>", "--data", "{\"n\":1,\"title\":\"L’idée\",\"summary\":[\"Une liste de courses partagée en famille\"]}"]}
+{"action": "journal", "args": ["narrate", "coach", "--project", "<project>", "--data", "{\"text\":\"Une hypothèse, c’est un choix que je fais et que vous pouvez changer.\"}"]}
+{"action": "journal", "args": ["narrate", "decision", "--project", "<project>", "--data", "{\"question\":\"Je génère ?\"}"]}
+{"action": "journal", "args": ["chapter", "2", "--project", "<project>"]}
+{"action": "journal", "args": ["narrate", "doc", "--project", "<project>", "--data", "{\"file\":\"01-prd.md\",\"title\":\"Produit\"}"]}
 ```
 
-- `--data` is one JSON object between single quotes, on one line. Inside its values: apostrophes as `’`, `"` as `\"`, `\` as `\\`, and no line breaks, or the command fails.
+- The `--data` item is one JSON object written as a single string, on one line.
 - `round`: `n` is 1–4 and `summary` is a list of strings. `coach`: once per notion, the first time you introduce it. `doc`: `file` is exactly one of the seven file names of the table above.
-- Never narrate that a check passed: only the recorded `check.py` runs show that.
+- Never narrate that a check passed: only the recorded checker runs (`check`) show that.
 
 **End**, once every file is written and checked:
 
-```bash
-python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py set status=stopped_after_specs --project "<project>"
-python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py narrate stop --project "<project>" --data '{"reason":"after_specs"}'
-python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_server.py start --project "<project>"
+```json
+{"action": "journal", "args": ["set", "status=stopped_after_specs", "--project", "<project>"]}
+{"action": "journal", "args": ["narrate", "stop", "--project", "<project>", "--data", "{\"reason\":\"after_specs\"}"]}
+{"action": "server", "args": ["start", "--project", "<project>"]}
 ```
 
-**Stopped early**: if the user stops before the end, run these two instead of the first two End commands, then the `start` one:
+**Stopped early**: if the user stops before the end, make these two calls instead of the first two End calls, then the `start` one:
 
-```bash
-python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py set status=stopped_early --project "<project>"
-python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py narrate stop --project "<project>" --data '{"reason":"early"}'
+```json
+{"action": "journal", "args": ["set", "status=stopped_early", "--project", "<project>"]}
+{"action": "journal", "args": ["narrate", "stop", "--project", "<project>", "--data", "{\"reason\":\"early\"}"]}
 ```
 
-Leave the server running (it stops by itself after 4 idle hours). `start` prints its `url` and `pid`: give both in the closing report, with the stop command, paths filled in: `python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_server.py stop --project "<project>"`.
+Leave the server running (it stops by itself after 4 idle hours). `start` prints its `url` and `pid`: give both in the closing report, with the command the user can type to stop it, paths filled in: `python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_server.py stop --project "<project>"`.
 
 ## Step 0 — Pick the mode
 
@@ -237,16 +248,16 @@ Then ask "Je génère ?" via `AskUserQuestion` (Générer / Corriger quelque cho
 
 ## Verification (before announcing done)
 
-Run the shipped checker — do not rewrite it, do not use grep:
+Run the shipped checker — do not rewrite it, do not use grep — with the `room` tool, `<output-folder>` being its absolute path:
 
-```bash
-python3 -I "${CLAUDE_SKILL_DIR}"/check.py <output-folder>
-python3 -I "${CLAUDE_SKILL_DIR}"/check.py <output-folder> --self-test
+```json
+{"action": "check", "args": ["<output-folder>"]}
+{"action": "check", "args": ["<output-folder>", "--self-test"]}
 ```
 
-*Control room:* run the two commands as two separate Bash calls, and both again after any fix; then do the **End** steps.
+Make them two separate calls, and both again after any fix; then do the *Control room* **End** steps. An error result that starts with `Exit code 1` and lists problems is the checker's verdict: fix the documents. The checker is never optional: without the `room` tool, or when a call returns no checker output, run the same with Bash (*Control room* gives the command).
 
-The skill directory is filled in as in *Control room*. The checker verifies:
+The checker verifies:
 - the 7 files exist and are non-empty;
 - `00-overview.md` links each of the six other documents by file name;
 - no `{{` remains;

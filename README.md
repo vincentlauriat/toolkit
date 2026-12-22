@@ -55,4 +55,19 @@ No terminal? Marcel can also be installed from Cowork in Claude Desktop, then us
 
 **User guide**: https://vincentlauriat.github.io/toolkit/marcel/ — what to prepare, a walkthrough of a session (new idea and existing codebase), how to read the result, building from the specs and keeping them up to date.
 
-**Requires** `python3` for the checker. Optional: `mmdc` ([mermaid-cli](https://github.com/mermaid-js/mermaid-cli)) to render the Mermaid diagrams; without it they are only checked statically.
+**Requires** `python3` for the control room and the checker. Optional: `mmdc` ([mermaid-cli](https://github.com/mermaid-js/mermaid-cli)) to render the Mermaid diagrams; without it they are only checked statically.
+
+#### The control room
+
+From the first interview question, Marcel opens a local web page that follows the run live: interview rounds, documents as they are written, agents at work, commands, and the results of checks and tests. It speaks the same four languages as Marcel. The chapters after the specs are shown as upcoming: Marcel still stops after the specs.
+
+- **Fact or narration**: agents, commands, written files and check results are recorded by the plugin's hooks, while what Marcel tells you is shown as narration, visibly apart.
+- **Requirements**: Python 3 only. Nothing to install, and no Node at runtime.
+- **Privacy**: the server listens on `127.0.0.1` only and rejects requests without the run's random key; the control room sends nothing off your machine. Its journal stays in `.marcel/` in your project (added to `.gitignore` in a Git repository), with secret-looking values masked in commands.
+- **Stopping it**: the closing report gives the stop command with the paths filled in (you can also ask Marcel to stop it). It has this form, and the server also stops by itself after 4 hours with no page open:
+
+  ```shell
+  python3 "<plugin-dir>/runtime/marcel_server.py" stop --project "<project>"
+  ```
+
+- **Optional**: if `python3` is missing or the page cannot start, Marcel says so in one line and the interview carries on.

@@ -168,9 +168,9 @@
         {
           "type": "p",
           "t": {
-            "en": "Requires <code>python3</code> for the final check. Optional: <code>mmdc</code> (mermaid-cli) to render the diagrams.",
-            "fr": "Nécessite <code>python3</code> pour le contrôle final. En option : <code>mmdc</code> (mermaid-cli) pour dessiner les diagrammes.",
-            "zh": "最後的檢查需要 <code>python3</code>。選用：<code>mmdc</code>（mermaid-cli）以繪製圖表。"
+            "en": "Requires <code>python3</code> for the control room and the final check, nothing else to install. Optional: <code>mmdc</code> (mermaid-cli) to render the diagrams.",
+            "fr": "Nécessite <code>python3</code> pour la salle de contrôle et le contrôle final, rien d'autre à installer. En option : <code>mmdc</code> (mermaid-cli) pour dessiner les diagrammes.",
+            "zh": "控制室與最後的檢查需要 <code>python3</code>，無需安裝其他東西。選用：<code>mmdc</code>（mermaid-cli）以繪製圖表。"
           }
         }
       ]
@@ -385,6 +385,86 @@
                 "en": "Marcel speaks French, English, Brazilian Portuguese and European Portuguese, and follows the language you write in. The documents follow your project's convention (for example a CLAUDE.md rule) unless you choose otherwise.",
                 "fr": "Marcel parle français, anglais, portugais du Brésil et portugais du Portugal, et suit la langue dans laquelle vous écrivez. Les documents suivent la convention du projet (par exemple une règle du CLAUDE.md), sauf si vous en décidez autrement.",
                 "zh": "Marcel 會說法語、英語、巴西葡萄牙語和歐洲葡萄牙語，並跟隨你使用的語言。文件則依循專案慣例（例如 CLAUDE.md 中的規則），除非你另有指定。"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "control-room",
+      "h": {
+        "en": "The control room",
+        "fr": "La salle de contrôle",
+        "zh": "控制室"
+      },
+      "p": {
+        "en": "A local page that shows the run live, from the first question.",
+        "fr": "Une page locale qui montre la séance en direct, dès la première question.",
+        "zh": "一個本機頁面，從第一個問題起即時呈現整個過程。"
+      },
+      "blocks": [
+        {
+          "type": "specs",
+          "items": [
+            {
+              "h": {
+                "en": "What you see",
+                "fr": "Ce que vous voyez",
+                "zh": "你會看到什麼"
+              },
+              "p": {
+                "en": "The interview rounds, the documents as they are written, the agents at work, the commands run and the results of checks and tests. In French, English, Brazilian or European Portuguese. The later chapters appear as upcoming: Marcel still stops after the specs.",
+                "fr": "Les tours de l'entretien, les documents à mesure qu'ils s'écrivent, les agents au travail, les commandes lancées et les résultats des contrôles et des tests. En français, anglais, portugais du Brésil ou du Portugal. Les chapitres suivants apparaissent comme à venir : Marcel s'arrête toujours après les specs.",
+                "zh": "訪談的各輪、逐步寫成的文件、正在工作的代理、執行過的指令，以及檢查與測試的結果。提供法語、英語、巴西與歐洲葡萄牙語。後續章節顯示為即將推出：Marcel 目前仍在完成規格後停止。"
+              }
+            },
+            {
+              "h": {
+                "en": "Facts and narration",
+                "fr": "Faits et récit",
+                "zh": "事實與敘述"
+              },
+              "p": {
+                "en": "Agents, commands, written files and check results are recorded by the plugin itself; what Marcel tells you is shown as narration, visibly apart.",
+                "fr": "Agents, commandes, fichiers écrits et résultats des contrôles sont enregistrés par le plugin lui-même ; ce que Marcel raconte est affiché comme un récit, visiblement à part.",
+                "zh": "代理、指令、寫入的檔案與檢查結果由外掛本身記錄；Marcel 所說的內容則以敘述呈現，明顯區分。"
+              }
+            },
+            {
+              "h": {
+                "en": "Privacy",
+                "fr": "Confidentialité",
+                "zh": "隱私"
+              },
+              "p": {
+                "en": "The page is served on <code>127.0.0.1</code> only and needs a random key: it sends nothing off your machine. Its journal stays in <code>.marcel/</code> in your project, with secret-looking values masked in commands.",
+                "fr": "La page n'est servie que sur <code>127.0.0.1</code> et demande une clé aléatoire : elle n'envoie rien hors de votre machine. Son journal reste dans <code>.marcel/</code>, dans votre projet, les valeurs ressemblant à des secrets étant masquées dans les commandes.",
+                "zh": "頁面僅在 <code>127.0.0.1</code> 提供，並需要隨機金鑰：它不會把任何資料傳出你的電腦。其日誌保存在專案的 <code>.marcel/</code> 中，指令裡看似機密的值會被遮蔽。"
+              }
+            },
+            {
+              "h": {
+                "en": "Stopping it",
+                "fr": "L'arrêter",
+                "zh": "如何停止"
+              },
+              "p": {
+                "en": "Marcel's closing report gives the stop command, ready to paste; you can also ask him to stop it. It stops by itself after 4 hours with no page open.",
+                "fr": "Le compte rendu final de Marcel donne la commande d'arrêt, prête à coller ; vous pouvez aussi lui demander de l'arrêter. Elle s'arrête d'elle-même après 4 heures sans page ouverte.",
+                "zh": "Marcel 的結案報告會給出可直接貼上的停止指令；你也可以請他停止。若 4 小時沒有開啟頁面，它會自動停止。"
+              }
+            },
+            {
+              "h": {
+                "en": "Optional",
+                "fr": "Facultative",
+                "zh": "選用"
+              },
+              "p": {
+                "en": "If <code>python3</code> is missing or the page cannot start, Marcel says so in one line and the interview carries on.",
+                "fr": "Si <code>python3</code> manque ou si la page ne peut pas démarrer, Marcel le dit en une ligne et l'entretien continue.",
+                "zh": "如果缺少 <code>python3</code> 或頁面無法啟動，Marcel 會用一句話告知，訪談照常進行。"
               }
             }
           ]
@@ -688,9 +768,9 @@
                 "zh": "會動到我的程式碼嗎？"
               },
               "p": {
-                "en": "No. It writes the specs in <code>docs/specs/</code>, plus one line in tracking files such as CHANGES.md or TODOS.md if your project keeps them.",
-                "fr": "Non. Elle écrit les specs dans <code>docs/specs/</code>, plus une ligne dans les fichiers de suivi comme CHANGES.md ou TODOS.md si votre projet en a.",
-                "zh": "不會。它只在 <code>docs/specs/</code> 寫入規格，若專案有 CHANGES.md 或 TODOS.md 等追蹤檔，會各加一行。"
+                "en": "No. It writes the specs in <code>docs/specs/</code>, plus one line in tracking files such as CHANGES.md or TODOS.md if your project keeps them. The control room keeps its journal in <code>.marcel/</code> and, in a Git project, adds that folder to <code>.gitignore</code>.",
+                "fr": "Non. Elle écrit les specs dans <code>docs/specs/</code>, plus une ligne dans les fichiers de suivi comme CHANGES.md ou TODOS.md si votre projet en a. La salle de contrôle tient son journal dans <code>.marcel/</code> et, dans un projet Git, ajoute ce dossier au <code>.gitignore</code>.",
+                "zh": "不會。它只在 <code>docs/specs/</code> 寫入規格，若專案有 CHANGES.md 或 TODOS.md 等追蹤檔，會各加一行。控制室的日誌保存在 <code>.marcel/</code>；在 Git 專案中，該資料夾會加入 <code>.gitignore</code>。"
               }
             },
             {
@@ -712,9 +792,9 @@
                 "zh": "建議的功能不對。"
               },
               "p": {
-                "en": "Choose <b>Correct something</b> at the confirmation and say so. Nothing is written before you choose <b>Generate</b>.",
-                "fr": "Choisissez <b>Corriger quelque chose</b> à la confirmation et dites-le. Rien n'est écrit avant que vous choisissiez <b>Générer</b>.",
-                "zh": "在確認時選擇<b>修正某處</b>並說明。在你選擇<b>產生</b>之前不會寫入任何內容。"
+                "en": "Choose <b>Correct something</b> at the confirmation and say so. No document is written before you choose <b>Generate</b>.",
+                "fr": "Choisissez <b>Corriger quelque chose</b> à la confirmation et dites-le. Aucun document n'est écrit avant que vous choisissiez <b>Générer</b>.",
+                "zh": "在確認時選擇<b>修正某處</b>並說明。在你選擇<b>產生</b>之前不會寫入任何文件。"
               }
             },
             {

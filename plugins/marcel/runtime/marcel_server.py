@@ -49,6 +49,9 @@ def _allowed_file(directory: Path, name: str, allowed) -> Path | None:
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
+    def handle_error(self, request, client_address):
+        _report(sys.exc_info()[1])
+
     def __init__(self, project: Path, key: str, port: int):
         self.project = project
         self.key = key
@@ -66,8 +69,14 @@ class Server(ThreadingHTTPServer):
         self.last_activity = time.monotonic()
 
 
+def _report(error: BaseException) -> None:
+    # the type only: a message or a traceback could carry the request and its key
+    print(f"request failed: {type(error).__name__}", file=sys.stderr, flush=True)
+
+
 class Handler(BaseHTTPRequestHandler):
     server: Server
+    responded = False
 
     def log_message(self, format, *args):
         pass  # request lines carry the session key: never log them
@@ -82,6 +91,10 @@ class Handler(BaseHTTPRequestHandler):
             self._route(path, parse_qs(query))
         except (BrokenPipeError, ConnectionResetError):
             pass  # the page was closed
+        except Exception as error:
+            _report(error)
+            if not self.responded:  # a started response can only be cut short
+                self._send(500, b"internal error", "text/plain")
 
     def _route(self, path: str, query: dict):
         given = query.get("key", [None])[0]
@@ -96,6 +109,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send_file(_allowed_file(ROOM, path[len("/room/"):], os.listdir(ROOM)))
         elif path.startswith("/specs/"):
             self._send_spec(path[len("/specs/"):])
+        elif path == "/api/ping":
+            self._send(200, b"ok", "text/plain")
         elif path == "/api/snapshot":
             self._send_snapshot()
         elif path == "/api/stream":
@@ -115,6 +130,7 @@ class Handler(BaseHTTPRequestHandler):
         return None
 
     def _headers(self, status: int, content_type: str):
+        self.responded = True
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", "no-store")
@@ -146,7 +162,10 @@ class Handler(BaseHTTPRequestHandler):
         specs_dir = state.get("specs_dir")
         path = None
         if isinstance(specs_dir, str):
-            path = _allowed_file(self.server.project / specs_dir, name, SPEC_NAMES)
+            project = self.server.project.resolve()
+            directory = (project / specs_dir).resolve()
+            if directory == project or project in directory.parents:
+                path = _allowed_file(directory, name, SPEC_NAMES)
         self._send_file(path, "text/markdown")
 
     def _send_snapshot(self):
@@ -236,7 +255,7 @@ def _running(project: Path) -> dict | None:
     except (TypeError, KeyError, ValueError):
         return None
     ours = (pid > 0 and _pid_alive(pid) and _answers(port, "/health")
-            and _answers(port, f"/?key={key}"))
+            and _answers(port, f"/api/ping?key={key}"))
     return server if ours else None
 
 
@@ -263,7 +282,7 @@ def _spawn(project: Path) -> dict:
     try:
         deadline = time.monotonic() + START_TIMEOUT
         # probing with the key proves that the answer comes from this child
-        while not (_answers(port, "/health") and _answers(port, f"/?key={key}")):
+        while not (_answers(port, "/health") and _answers(port, f"/api/ping?key={key}")):
             if child.poll() is not None or time.monotonic() > deadline:
                 raise RuntimeError(f"server did not start, see {mj.MARCEL_DIR}/{LOG}")
             time.sleep(0.05)
@@ -338,23 +357,22 @@ def main(argv: list[str] | None = None) -> int:
     command("status")
     command("serve").add_argument("--port", required=True, type=int)  # internal: run by `start`
     args = parser.parse_args(argv)
-    project = args.project.resolve()
-
-    if args.command == "serve":
-        key = os.environ.pop(KEY_ENV, None)
-        if not key:
-            parser.error(f"serve is run by start, which sets {KEY_ENV}")
-        run(make_server(project, key, args.port))
-        return 0
     try:
+        project = args.project.resolve()
+        if args.command == "serve":
+            key = os.environ.pop(KEY_ENV, None)
+            if not key:
+                parser.error(f"serve is run by start, which sets {KEY_ENV}")
+            run(make_server(project, key, args.port))
+            return 0
         if args.command == "start":
             result = start(project, args.open)
         elif args.command == "stop":
             result = stop(project)
         else:
             result = status(project)
-    except (RuntimeError, OSError) as error:
-        print(json.dumps({"error": str(error)}))
+    except Exception as error:  # the caller reads JSON, never a traceback
+        print(json.dumps({"error": str(error) or type(error).__name__}))
         return 2
     print(json.dumps(result))
     return 0

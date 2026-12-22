@@ -1,6 +1,7 @@
 import http.client
 import json
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -37,20 +38,21 @@ class ServerTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.p = Path(tmp.name)
         mj.init_run(self.p, "fr", "new")
-        self.pids = set()
-        self.addCleanup(self._kill_all)  # runs before tmp.cleanup, even when a test fails
+        self.pids = {}  # per project: cleaning one room up must not kill another
+        self.addCleanup(self._kill_all, self.p)  # runs before tmp.cleanup, even on failure
 
-    def _kill_all(self):
-        server = (mj.load_state(self.p) or {}).get("server") or {}
+    def _kill_all(self, project):
+        server = (mj.load_state(project) or {}).get("server") or {}
         if server.get("key"):
-            self.cli("stop")
-        for pid in self.pids:
+            subprocess.run([sys.executable, str(SERVER), "stop", "--project", str(project)],
+                           capture_output=True, timeout=20)
+        for pid in self.pids.get(project, ()):
             if not _gone(pid, 0.5):
                 os.kill(pid, signal.SIGKILL)
 
-    def cli(self, command, *args, code=0, env=None):
+    def cli(self, command, *args, code=0, env=None, script=SERVER):
         run = subprocess.run(
-            [sys.executable, str(SERVER), command, "--project", str(self.p), *args],
+            [sys.executable, str(script), command, "--project", str(self.p), *args],
             capture_output=True, text=True, timeout=20, env=env)
         self.assertEqual(run.returncode, code, run.stdout + run.stderr)
         self.assertEqual(len(run.stdout.splitlines()), 1, run.stdout + run.stderr)
@@ -58,7 +60,7 @@ class ServerTest(unittest.TestCase):
 
     def start(self, *args, **kwargs):
         info = self.cli("start", *args, **kwargs)
-        self.pids.add(info["pid"])
+        self.pids.setdefault(self.p, set()).add(info["pid"])
         self.port = info["port"]
         self.key = parse_qs(urlsplit(info["url"]).query)["key"][0]
         return info
@@ -85,10 +87,13 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(response.getheader("Content-Type"), "text/event-stream")
         return response
 
-    def next_event(self, response):
-        fields = {}
+    def next_event(self, response, timeout=5.0):
+        fields, deadline = {}, time.monotonic() + timeout
         while True:
-            line = response.readline().decode().rstrip("\n")
+            self.assertLess(time.monotonic(), deadline, "no event before the deadline")
+            raw = response.readline()
+            self.assertTrue(raw, "the stream closed before delivering an event")
+            line = raw.decode().rstrip("\n")
             if not line and "data" in fields:
                 return int(fields["id"]), json.loads(fields["data"])
             name, _, value = line.partition(": ")
@@ -170,7 +175,7 @@ class ServerTest(unittest.TestCase):
         cookie_a = self.get("/", key=True)[1]["Set-Cookie"].split(";")[0]
         project, self.p = self.p, Path(other.name)
         self.addCleanup(setattr, self, "p", project)
-        self.addCleanup(self._kill_all)  # stops the second server, before `p` is restored
+        self.addCleanup(self._kill_all, self.p)
         self.start()
         cookie_b = self.get("/", key=True)[1]["Set-Cookie"].split(";")[0]
         self.assertNotEqual(cookie_a.split("=")[0], cookie_b.split("=")[0])
@@ -186,6 +191,83 @@ class ServerTest(unittest.TestCase):
         # the right key under the other room's name is not accepted either
         name_a, key_b = cookie_a.split("=")[0], cookie_b.split("=")[1]
         self.assertEqual(status(port_b, f"{name_a}={key_b}"), 403)
+        # cleaning the second room up leaves the first one running, for its own clean stop
+        self._kill_all(self.p)
+        os.kill(first["pid"], 0)
+        self.port = port_a
+        self.assertEqual(self.get("/health")[0], 200)
+
+    def test_next_event_fails_instead_of_looping(self):
+        class Fake:
+            def __init__(self, line):
+                self.line, self.calls = line, 0
+
+            def readline(self):
+                self.calls += 1
+                if self.calls > 100_000:
+                    raise RuntimeError("next_event loops forever")
+                return self.line
+
+        with self.assertRaisesRegex(AssertionError, "stream closed"):
+            self.next_event(Fake(b""))
+        with self.assertRaisesRegex(AssertionError, "deadline"):
+            self.next_event(Fake(b": heartbeat\n"), timeout=0.01)
+
+    def test_ping_needs_the_key(self):
+        self.start()
+        self.assertEqual(self.get("/api/ping")[0], 403)
+        self.assertEqual(self.get("/api/ping?key=wrong")[0], 403)
+        self.assertEqual(self.get("/api/ping", key=True)[0], 200)
+
+    def test_start_and_stop_do_not_need_the_page(self):
+        copy = self.p / "plugin" / "runtime"
+        shutil.copytree(RUNTIME, copy, ignore=shutil.ignore_patterns("__pycache__"))
+        (self.p / "plugin" / "room").mkdir()
+        script = copy / "marcel_server.py"
+        first = self.start(script=script)
+        self.assertEqual(self.start(script=script)["pid"], first["pid"])
+        self.assertEqual(self.cli("stop", script=script), {"stopped": True})
+        self.assertTrue(_gone(first["pid"]))
+
+    def test_specs_dir_must_stay_in_the_project(self):
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        (Path(outside.name) / "01-prd.md").write_text("TOPSECRET")
+        (self.p / "docs").mkdir()
+        (self.p / "docs" / "link").symlink_to(outside.name)
+        self.start()
+        relative = os.path.relpath(outside.name, self.p)
+        self.assertTrue(relative.startswith(".."))
+        for specs_dir in (relative, outside.name, "docs/link"):
+            mj.update_state(self.p, specs_dir=specs_dir)
+            status, _, body = self.get("/specs/01-prd.md", key=True)
+            self.assertEqual(status, 404, specs_dir)
+            self.assertNotIn(b"TOPSECRET", body)
+
+    def test_malformed_state_gives_a_json_error(self):
+        state_file = self.p / ".marcel" / "state.json"
+        state_file.write_text("{not json")
+        self.assertIn("error", self.cli("start", code=2))
+        # readable JSON, but a pid no system call accepts
+        state_file.write_text(json.dumps(
+            {"status": "active", "server": {"pid": 10**30, "port": 1, "key": "k"}}))
+        for command in ("start", "status", "stop"):
+            self.assertIn("error", self.cli(command, code=2), command)
+        state_file.unlink()
+
+    def test_unexpected_errors_are_quiet(self):
+        self.start()
+        journal = self.p / ".marcel" / "journal.jsonl"
+        journal.unlink()
+        journal.mkdir()  # reading it now raises
+        status, _, body = self.get("/api/snapshot", key=True)
+        self.assertEqual((status, body), (500, b"internal error"))
+        response = self.stream("/api/stream?since=0")
+        self.assertEqual(response.read(), b"")  # headers already sent: just closed
+        self.assertEqual(self.get("/health")[0], 200)
+        log = (self.p / ".marcel" / "server.log").read_text()
+        self.assertNotIn("Traceback", log)
+        self.assertNotIn(self.key, log)
 
     def test_static_room(self):
         self.start()

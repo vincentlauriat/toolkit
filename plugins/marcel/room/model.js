@@ -34,7 +34,7 @@ function proof(seq, data) {
 
 export function reduce(snapshotState, events) {
   const state = snapshotState ?? {}; // the snapshot sends null without a readable state.json
-  const status = state.status;
+  const status = text(state.status) ?? "active";
   let chapter = Number.isInteger(state.chapter) ? state.chapter : 1;
   let coach = null;
   let decision = null;
@@ -46,13 +46,17 @@ export function reduce(snapshotState, events) {
   const doing = new Map(); // agent_id (null is Marcel) -> last command or written path
   const rounds = new Map(); // n -> round
   const proofs = [];
-  const docs = SPEC_FILES.map((file) => ({ file, title: null, state: "pending" }));
-  const specsDir = String(state.specs_dir ?? "").replace(/^(\.\/)+/, "").replace(/\/+$/, "");
+  // toldSeq and writtenSeq: last doc narration and last file_write of each document
+  const docs = SPEC_FILES.map((file) => ({ file, title: null, toldSeq: -Infinity, writtenSeq: -Infinity }));
+  // only an explicit "." means the project root
+  const specsDir = (text(state.specs_dir) || "docs/specs").replace(/^(\.\/)+/, "").replace(/\/+$/, "");
   const prefix = specsDir && specsDir !== "." ? `${specsDir}/` : "";
 
   const facts = {
     agent_start({ agent_id, agent_type }) {
-      if (text(agent_id)) agents.set(agent_id, { role: text(agent_type) ?? "agent", active: true });
+      if (!text(agent_id)) return;
+      agents.set(agent_id, { role: text(agent_type) ?? "agent", active: true });
+      doing.delete(agent_id);
     },
     agent_stop({ agent_id }) {
       const agent = agents.get(agent_id);
@@ -63,11 +67,11 @@ export function reduce(snapshotState, events) {
       doing.set(data.agent_id ?? null, data.command);
       if (data.tag === "check" || data.tag === "test") proofs.push(proof(seq, data));
     },
-    file_write({ path, agent_id }) {
+    file_write({ path, agent_id }, seq) {
       if (!text(path)) return;
       doing.set(agent_id ?? null, path);
       const written = docs.find((doc) => prefix + doc.file === path);
-      if (written) written.state = "written";
+      if (written) written.writtenSeq = Math.max(written.writtenSeq, seq);
     },
   };
 
@@ -90,7 +94,7 @@ export function reduce(snapshotState, events) {
       if (!told) return;
       resumed(seq);
       told.title = text(title) ?? told.title;
-      if (told.state === "pending") told.state = "writing";
+      told.toldSeq = Math.max(told.toldSeq, seq);
     },
     coach(data) {
       coach = text(data.text) ?? coach;
@@ -117,9 +121,15 @@ export function reduce(snapshotState, events) {
   const member = (id, key, role, active) =>
     ({ id, role, active, doing: active ? doing.get(key) ?? null : null });
 
+  // only a fact makes a document written; a later narration means it is being rewritten
+  const docState = ({ toldSeq, writtenSeq }) => {
+    if (toldSeq > writtenSeq) return "writing";
+    return writtenSeq > -Infinity ? "written" : "pending";
+  };
+
   return {
     chapter,
-    lang: state.lang,
+    lang: text(state.lang) ?? "en",
     status,
     rail: CHAPTERS.map((n) => ({ n, state: railState(n, chapter) })),
     team: [
@@ -127,7 +137,7 @@ export function reduce(snapshotState, events) {
       ...[...agents].map(([id, { role, active }]) => member(id, id, role, active)),
     ],
     rounds: [...rounds.values()].sort((a, b) => a.n - b.n),
-    docs,
+    docs: docs.map((doc) => ({ file: doc.file, title: doc.title, state: docState(doc) })),
     proofs: proofs.reverse(),
     coach,
     decision,

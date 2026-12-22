@@ -61,9 +61,15 @@ test("doc needs a fact", () => {
   assert.equal(doc(reduce(state(), [told, write("docs/specs/01-prd.md")]), "01-prd.md").state, "written");
 });
 
-test("a narration never undoes a written document", () => {
-  const view = reduce(state(), [write("docs/specs/02-trd.md"), narration("doc", { file: "02-trd.md", title: "TRD" })]);
-  assert.deepEqual(doc(view, "02-trd.md"), { file: "02-trd.md", title: "TRD", state: "written" });
+test("a doc narration after a write means the document is being rewritten", () => {
+  const first = write("docs/specs/02-trd.md");
+  const told = narration("doc", { file: "02-trd.md", title: "TRD" });
+  const trd = (events) => doc(reduce(state(), events), "02-trd.md");
+  assert.equal(trd([first]).state, "written");
+  assert.deepEqual(trd([first, told]), { file: "02-trd.md", title: "TRD", state: "writing" });
+  // the seq decides, not the position in the array
+  assert.equal(trd([told, first]).state, "writing");
+  assert.equal(trd([first, told, write("docs/specs/02-trd.md")]).state, "written");
 });
 
 test("specs_dir is normalised, and only that directory counts", () => {
@@ -177,4 +183,23 @@ test("an entry whose seq was already seen is ignored", () => {
   assert.deepEqual(reduce(state(), [...events, ...events]), reduce(state(), events));
   const clash = { ...command("test"), seq: events[1].seq };
   assert.deepEqual(reduce(state(), [...events, clash]).proofs.map((p) => p.kind), ["check"]);
+});
+
+test("a missing or empty specs_dir means docs/specs", () => {
+  const events = [write("docs/specs/01-prd.md")];
+  for (const given of [null, {}, { specs_dir: "" }, { specs_dir: null }]) {
+    assert.equal(doc(reduce(given, events), "01-prd.md").state, "written", JSON.stringify(given));
+  }
+  assert.equal(doc(reduce(null, [write("01-prd.md")]), "01-prd.md").state, "pending");
+});
+
+test("a state without lang or status reads as an active english run", () => {
+  const view = reduce(null, []);
+  assert.deepEqual([view.lang, view.status, view.team[0].active], ["en", "active", true]);
+});
+
+test("an agent that starts again has nothing in hand yet", () => {
+  const start = () => fact("agent_start", { agent_id: "a1", agent_type: "writer" });
+  const view = reduce(state(), [start(), command("other", { agent_id: "a1" }), start()]);
+  assert.equal(view.team[1].doing, null);
 });

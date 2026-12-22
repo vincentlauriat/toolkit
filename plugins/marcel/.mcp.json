@@ -1,0 +1,1 @@
+{"mcpServers": {"room": {"command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/runtime/marcel_mcp.py"]}}}

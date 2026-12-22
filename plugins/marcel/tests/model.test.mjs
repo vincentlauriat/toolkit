@@ -128,6 +128,9 @@ test("decision cleared", () => {
   assert.equal(reduce(state(), [ask]).decision, "Which one?");
   assert.equal(reduce(state(), [ask, narration("round", { n: 1, title: "t", summary: [] })]).decision, null);
   assert.equal(reduce(state(), [ask, narration("chapter", { n: 2 })]).decision, null);
+  assert.equal(reduce(state(), [ask, narration("doc", { file: "01-prd.md", title: "PRD" })]).decision, null);
+  // an unknown document is not a doc narration: the question stays
+  assert.equal(reduce(state(), [ask, narration("doc", { file: "secret.md" })]).decision, "Which one?");
 });
 
 test("stopped", () => {

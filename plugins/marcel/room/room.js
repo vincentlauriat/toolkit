@@ -119,10 +119,12 @@ function renderStatic() {
 
 function renderRail() {
   const shown = selected ?? view.chapter;
-  region("rail", [lang, view.rail, shown], (mark) => {
+  // a run stopped after the specs pauses its current chapter, as the stage banner says
+  const rail = view.rail.map((r) => (view.stopped && r.state === "current" ? { ...r, state: "paused" } : r));
+  region("rail", [lang, rail, shown], (mark) => {
     const list = $("rail");
     keepFocus(list, () => {
-      list.replaceChildren(...view.rail.map(({ n, state }) => {
+      list.replaceChildren(...rail.map(({ n, state }) => {
         const locked = n > UNLOCKED_MAX;
         const stateText = locked ? tr("locked") : tr(`chapter.state.${state}`);
         const body = [
@@ -137,7 +139,7 @@ function renderRail() {
           ? h("div", { class: classes, "aria-disabled": "true" }, body)
           : h("button", {
             class: classes, type: "button", "data-focus-key": `ch${n}`,
-            "aria-current": state === "current" ? "step" : null,
+            "aria-current": state === "current" || state === "paused" ? "step" : null,
             "aria-pressed": n === shown ? "true" : "false",
           }, body);
         if (!locked) card.addEventListener("click", () => {

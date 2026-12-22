@@ -95,6 +95,7 @@ export function reduce(snapshotState, events) {
       resumed(seq);
       told.title = text(title) ?? told.title;
       told.toldSeq = Math.max(told.toldSeq, seq);
+      decision = null;
     },
     coach(data) {
       coach = text(data.text) ?? coach;

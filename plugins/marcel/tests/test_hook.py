@@ -16,6 +16,10 @@ import marcel_journal as mj  # noqa: E402
 
 CHECK = "python3 -I /plugins/marcel/skills/marcel/check.py docs/specs"
 PASS = "OK: all checks pass\n"
+# what the real checker prints for --help or a wrong argument count (stderr, exit 1)
+REAL_USAGE = subprocess.run(
+    [sys.executable, "-I", str(ROOT / "skills" / "marcel" / "check.py"), "--help"], capture_output=True, text=True,
+).stderr
 
 
 class HookTest(unittest.TestCase):
@@ -321,8 +325,10 @@ class HookTest(unittest.TestCase):
              {"passed": 0, "failed": 7}),
             # the real checker ran and failed without a line we know: a failed check, never a pass
             (self.bash_failure(CHECK, "Exit code 1\n"), "check", False, None),
-            (self.bash_failure("python3 -I /x/skills/marcel/check.py --help", "Exit code 1\nUsage: ..."),
-             "check", False, None),
+            # its usage message says nothing about the documents, whatever its exit code
+            (self.bash_failure("python3 -I /x/skills/marcel/check.py --help", "Exit code 1\n" + REAL_USAGE),
+             "other", False, None),
+            (self.bash_failure(CHECK + " a b", "Exit code 1\n" + REAL_USAGE), "other", False, None),
             # a success line under a failing exit code is not a pass
             (self.bash_failure(CHECK + " && false", "Exit code 1\nOK: all checks pass"), "check", False,
              {"passed": 0, "failed": 0}),
@@ -390,8 +396,27 @@ class HookTest(unittest.TestCase):
             env={"PATH": path, "CLAUDE_PLUGIN_ROOT": str(ROOT), "CLAUDE_PROJECT_DIR": str(self.p)},
         )
 
+    def test_hook_commands_never_start_python_without_a_run(self):
+        """The guard, not the exit code: a python3 that leaves a mark is never started without a run."""
+        payload = json.dumps(self.bash("true")).encode()
+        with tempfile.TemporaryDirectory() as bin_dir:
+            sentinel = Path(bin_dir) / "started"
+            fake = Path(bin_dir) / "python3"
+            fake.write_text(f"#!/bin/sh\ncat >/dev/null\necho x >> '{sentinel}'\n")
+            fake.chmod(0o755)
+            commands = self.hook_commands()
+            for command in commands:
+                with self.subTest(command=command):
+                    done = self.run_hook_command(command, payload, f"{bin_dir}:/bin")
+                    self.assertEqual((done.returncode, done.stdout, done.stderr), (0, b"", b""))
+            self.assertFalse(sentinel.exists())
+            self.start_run()
+            for command in commands:
+                self.run_hook_command(command, payload, f"{bin_dir}:/bin")
+            self.assertEqual(sentinel.read_text().count("x"), len(commands))
+
     def test_hook_commands_never_disturb_users_without_a_run(self):
-        """Without a Marcel run, python3 is never started, even where it is missing."""
+        """Without a Marcel run, nothing is reported, even where python3 is missing."""
         import shutil
         if shutil.which("python3", path="/bin"):
             self.skipTest("/bin holds a python3")

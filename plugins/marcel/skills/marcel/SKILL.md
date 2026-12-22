@@ -126,7 +126,7 @@ python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py set status=stopped
 python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py narrate stop --project "<project>" --data '{"reason":"early"}'
 ```
 
-Leave the server running (it stops by itself after 4 idle hours). The last command prints its `url` and `pid`: give both in the closing report, with the stop command, paths filled in: `python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_server.py stop --project "<project>"`.
+Leave the server running (it stops by itself after 4 idle hours). `start` prints its `url` and `pid`: give both in the closing report, with the stop command, paths filled in: `python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_server.py stop --project "<project>"`.
 
 ## Step 0 — Pick the mode
 

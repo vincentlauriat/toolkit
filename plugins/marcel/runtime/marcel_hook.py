@@ -155,11 +155,13 @@ def fact(event: dict, project: Path, state: dict, redact) -> tuple | None:
             # Truth rule. Only the checker's own verdict lines make a proof: a success line
             # (OK: all checks pass / OK: self-test passed) or a failure line (N problem(s), FAIL,
             # self-test FAILED / needs). Without one, a real run of the checker that exited
-            # non-zero is a failed check (counts unknown); one that exited 0 or was interrupted
-            # proves nothing (--help, output piped away or redirected): it is not a check at all,
-            # and may still be the test command.
+            # non-zero is a failed check (counts unknown). It proves nothing, and is not a check
+            # at all (it may still be the test command), when it exited 0 or was interrupted
+            # (output piped away or redirected), or when it only printed its usage (--help, wrong
+            # arguments: exit 1, but nothing was said about the documents).
             exit_code = event["exit_code"]
-            if exit_code is None or exit_code == 0:
+            usage = re.search(r"^Usage:", event["output"], re.M)
+            if exit_code is None or exit_code == 0 or usage:
                 label = "test" if test_command and test_command in command else "other"
         if label == "other" and runs_room(command):
             return None  # the control room does not report on itself

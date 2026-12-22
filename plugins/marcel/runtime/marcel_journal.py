@@ -81,20 +81,42 @@ def _ignore_marcel_dir(project: Path) -> None:
         fh.write(separator + line + b"\n")
 
 
+def _backup_run(run_dir: Path) -> None:
+    """Set aside a run whose state is unusable, so that starting over loses nothing."""
+    name = "backup-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup, n = run_dir / name, 1
+    while backup.exists():
+        n += 1
+        backup = run_dir / f"{name}-{n}"
+    backup.mkdir()
+    for file in (JOURNAL, STATE):
+        if (run_dir / file).exists():
+            os.replace(run_dir / file, backup / file)
+    # the lock is empty and currently held: moving it would let a second writer in
+    (backup / LOCK).touch()
+
+
 def init_run(project: Path, lang: str, mode: str, specs_dir: str = "docs/specs") -> dict:
-    """Start a run, or return the active one unchanged. A non-active run is replaced."""
+    """Start a run or resume the existing one, whatever its status. Never empties a journal."""
     project = Path(project)
-    (project / MARCEL_DIR).mkdir(parents=True, exist_ok=True)
+    run_dir = project / MARCEL_DIR
+    run_dir.mkdir(parents=True, exist_ok=True)
     with _locked(project):
         _ignore_marcel_dir(project)
-        state = active_state(project)
+        state = load_state(project)
         if state:
+            if state.get("status") != "active":
+                state = {**state, "status": "active"}
+                _write_state(project, state)
             return state
+        journal = run_dir / JOURNAL
+        if (run_dir / STATE).exists() or (journal.exists() and journal.stat().st_size):
+            _backup_run(run_dir)
         state = {
             "version": 1, "status": "active", "chapter": 1, "lang": lang, "mode": mode,
             "specs_dir": specs_dir, "test_command": None, "started_at": _now(), "server": None,
         }
-        (project / MARCEL_DIR / JOURNAL).write_bytes(b"")
+        journal.touch()
         _write_state(project, state)
     return state
 
@@ -108,20 +130,38 @@ def update_state(project: Path, **changes) -> dict:
     return state
 
 
+def _parse_entry(line: bytes) -> dict | None:
+    try:
+        entry = json.loads(line)
+    except ValueError:
+        return None
+    return entry if isinstance(entry, dict) and isinstance(entry.get("seq"), int) else None
+
+
 def read(project: Path, since: int = 0) -> list[dict]:
     try:
         raw = (Path(project) / MARCEL_DIR / JOURNAL).read_bytes()
     except FileNotFoundError:
         return []
-    entries = []
-    for line in raw.splitlines():
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(entry, dict) and isinstance(entry.get("seq"), int) and entry["seq"] > since:
-            entries.append(entry)
-    return entries
+    entries = (_parse_entry(line) for line in raw.splitlines())
+    return [entry for entry in entries if entry and entry["seq"] > since]
+
+
+def _last_seq(journal) -> int:
+    """Seq of the last valid line of an open journal, reading backwards from its end."""
+    position = journal.seek(0, os.SEEK_END)
+    pending = b""  # start of a line whose beginning is not read yet
+    while position:
+        step = min(position, max(4096, len(pending)))  # growing blocks for very long lines
+        position -= step
+        journal.seek(position)
+        lines = (journal.read(step) + pending).split(b"\n")
+        pending = lines.pop(0) if position else b""
+        for line in reversed(lines):
+            entry = _parse_entry(line)
+            if entry:
+                return entry["seq"]
+    return 0
 
 
 def append(project: Path, kind: str, type: str, data: dict) -> dict:
@@ -130,34 +170,42 @@ def append(project: Path, kind: str, type: str, data: dict) -> dict:
     project = Path(project)
     _require_state(project)
     journal = project / MARCEL_DIR / JOURNAL
-    with _locked(project):
+    with _locked(project), journal.open("a+b", buffering=0) as fh:
         entry = {
-            "seq": max((e["seq"] for e in read(project)), default=0) + 1,
+            "seq": _last_seq(fh) + 1,
             "ts": _now("milliseconds"), "kind": kind, "type": type,
             "chapter": _require_state(project).get("chapter"), "data": data,
         }
         line = (json.dumps(entry) + "\n").encode()
-        with journal.open("a+b", buffering=0) as fh:
-            # isolate the leftover of a crashed write on its own line
-            if fh.seek(0, os.SEEK_END):
-                fh.seek(-1, os.SEEK_END)
-                if fh.read(1) != b"\n":
-                    line = b"\n" + line
-            fh.write(line)
+        # isolate the leftover of a crashed write on its own line
+        if fh.seek(0, os.SEEK_END):
+            fh.seek(-1, os.SEEK_END)
+            if fh.read(1) != b"\n":
+                line = b"\n" + line
+        fh.write(line)
     return entry
 
 
 _HIDDEN = "•••"
 _QUOTED = r""""(?:\\.|[^"\\])*(?:"|$)|'[^']*(?:'|$)"""  # an unterminated quote runs to the end
+_BARE = r"""[^\s"';&|\\]+|\\."""
+# A whole shell word: abc"def" is one value. A quote followed by a separator does not open a new
+# part, it closes the string around the assignment: -e "KEY=abc" "next".
+_VALUE = (rf"""(?:{_QUOTED}|{_BARE})"""
+          rf"""(?:{_BARE}|(?!["'](?:[\s;&|),\]}}>]|$))(?:{_QUOTED}))*""")
 _REDACTIONS = [
-    # Bearer first, so that `Authorization=Bearer x` does not leave x behind
-    (re.compile(r"""\b(Bearer\s+)(?:"[^"]*"|'[^']*'|[^\s"']+)""", re.I), r"\1" + _HIDDEN),
+    # Bearer and Basic first, so that `Authorization=Bearer x` does not leave x behind
+    (re.compile(r"""\b((?:Bearer|Basic)\s+)(?:"[^"]*"|'[^']*'|[^\s"']+)""", re.I), r"\1" + _HIDDEN),
+    # password of a URL: scheme://user:password@host
+    (re.compile(r"""(?<![A-Za-z0-9+.\-])([A-Za-z][A-Za-z0-9+.\-]*://[^\s/:@"']*:)[^\s/"']+(?=@)"""),
+     r"\1" + _HIDDEN),
+    # the lookbehind stops rescans from every position of a long run (quadratic time)
     (re.compile(
-        r"(?<![A-Za-z0-9_\-])([A-Za-z0-9_\-]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|AUTH|CREDENTIAL)[A-Za-z0-9_\-]*=)"
-        rf"""(?:{_QUOTED}|[^\s"';&|]+)""", re.I), r"\1" + _HIDDEN),
+        r"(?<![A-Za-z0-9_\-])([A-Za-z0-9_\-]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|AUTH|CREDENTIAL)"
+        rf"[A-Za-z0-9_\-]*=){_VALUE}", re.I), r"\1" + _HIDDEN),
     (re.compile(
-        r"(--(?:password|token|secret)(?:=|\s+(?!--)))"
-        rf"""(?:{_QUOTED}|[^\s"';&|]+)""", re.I), r"\1" + _HIDDEN),
+        r"(--(?:password|token|secret|api-key|apikey|access-token|auth-token)(?:=|\s+(?!--)))"
+        + _VALUE, re.I), r"\1" + _HIDDEN),
     (re.compile(r"[A-Za-z0-9_\-]{32,}"), _HIDDEN),
 ]
 

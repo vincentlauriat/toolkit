@@ -6,6 +6,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
 sys.path.insert(0, str(RUNTIME))
@@ -49,6 +50,41 @@ class JournalTest(unittest.TestCase):
         self.assertEqual(second["lang"], "fr")
         self.assertEqual(len(mj.read(self.p)), 1)
 
+    def test_init_reactivates_stopped_run(self):
+        first = mj.init_run(self.p, "fr", "new")
+        mj.append(self.p, "fact", "ping", {})
+        mj.update_state(self.p, status="stopped_after_specs", chapter=2)
+        before = self.journal().read_bytes()
+        state = mj.init_run(self.p, "en", "existing")
+        self.assertEqual(state, {**first, "chapter": 2})
+        self.assertEqual(mj.active_state(self.p), state)
+        self.assertEqual(self.journal().read_bytes(), before)
+
+    def test_init_backs_up_corrupt_state(self):
+        run_dir = self.p / ".marcel"
+        state_file = run_dir / "state.json"
+        mj.init_run(self.p, "fr", "new")
+        mj.append(self.p, "fact", "ping", {})
+        old_journal = self.journal().read_bytes()
+        state_file.write_text("{not json")
+
+        state = mj.init_run(self.p, "en", "new")
+        self.assertEqual((state["status"], state["lang"]), ("active", "en"))
+        self.assertEqual(self.journal().read_bytes(), b"")
+        [backup] = run_dir.glob("backup-*")
+        self.assertRegex(backup.name, r"^backup-\d{8}T\d{6}Z$")
+        self.assertEqual((backup / "journal.jsonl").read_bytes(), old_journal)
+        self.assertEqual((backup / "state.json").read_text(), "{not json")
+        self.assertTrue((backup / "journal.lock").exists())
+
+        # a missing state must not cost the journal either; same-second backups do not collide
+        mj.append(self.p, "fact", "ping", {})
+        second_journal = self.journal().read_bytes()
+        state_file.unlink()
+        mj.init_run(self.p, "en", "new")
+        kept = sorted((b / "journal.jsonl").read_bytes() for b in run_dir.glob("backup-*"))
+        self.assertEqual(kept, sorted([old_journal, second_journal]))
+
     def test_init_gitignore(self):
         ignore = self.p / ".gitignore"
         ignore.write_text("node_modules/")  # no trailing newline
@@ -68,6 +104,16 @@ class JournalTest(unittest.TestCase):
         mj.update_state(self.p, status="stopped_after_specs")
         self.assertEqual(mj.append(self.p, "narration", "stop", {})["seq"], 4)
         self.assertEqual([e["seq"] for e in mj.read(self.p)], [1, 2, 3, 4])
+
+    def test_append_reads_only_the_journal_tail(self):
+        mj.init_run(self.p, "fr", "new")
+        mj.append(self.p, "fact", "ping", {})
+        mj.append(self.p, "fact", "ping", {"big": "x " * 20_000})  # longer than one read block
+        with self.journal().open("ab") as fh:
+            fh.write(b'not json\n\n{"seq": 99, "ki')
+        with mock.patch.object(mj, "read", side_effect=AssertionError("whole journal read")):
+            self.assertEqual(mj.append(self.p, "fact", "ping", {})["seq"], 3)
+            self.assertEqual(mj.append(self.p, "fact", "ping", {})["seq"], 4)
 
     def test_append_rejects_kind(self):
         mj.init_run(self.p, "fr", "new")
@@ -124,14 +170,28 @@ class JournalTest(unittest.TestCase):
             ('API_KEY="unterminated secret', "API_KEY=•••"),
             ('AUTH="Bearer abc" go', "AUTH=••• go"),
             ("docker login --password-stdin registry", "docker login --password-stdin registry"),
+            ("cli --api-key abc --apikey=def", "cli --api-key ••• --apikey=•••"),
+            ("cli --api-key=abc --apikey def", "cli --api-key=••• --apikey •••"),
+            ("cli --access-token abc --auth-token=def", "cli --access-token ••• --auth-token=•••"),
+            ('curl -H "Authorization: Basic dXNlcjpwYXNz"', 'curl -H "Authorization: Basic •••"'),
+            ("git clone https://bob:s3cret@example.com/r.git", "git clone https://bob:•••@example.com/r.git"),
+            ("psql postgres://bob:p@ss@db:5432/app", "psql postgres://bob:•••@db:5432/app"),
+            ("redis-cli -u redis://:hunter2@host", "redis-cli -u redis://:•••@host"),
+            ("curl http://localhost:8080/@scope/pkg", "curl http://localhost:8080/@scope/pkg"),
+            ('KEY=abc"def" run', "KEY=••• run"),
+            ("KEY=abc'd e f'gh run", "KEY=••• run"),
+            ('KEY="abc"def run', "KEY=••• run"),
+            (r"PASSWORD=a\ b run", "PASSWORD=••• run"),
+            ('docker run -e "API_KEY=abc" "img"', 'docker run -e "API_KEY=•••" "img"'),
         ]
         for command, expected in cases:
             with self.subTest(command=command):
                 self.assertEqual(mj.redact(command), expected)
         # hooks run redact() on every command: a huge one must not stall the session
-        start = time.perf_counter()
-        mj.redact("a" * 50_000)
-        self.assertLess(time.perf_counter() - start, 1)
+        for huge in ("a" * 50_000, "a." * 25_000, 'KEY=a"b" ' * 5_000):
+            start = time.perf_counter()
+            mj.redact(huge)
+            self.assertLess(time.perf_counter() - start, 1)
 
     def test_cli_roundtrip(self):
         def cli(command, *args):

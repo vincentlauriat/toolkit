@@ -1,3 +1,4 @@
+// Run with `node --test`. Needs Node >= 22.7: model.js is loaded as ESM without a package.json.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CHAPTERS, UNLOCKED_MAX, reduce } from "../room/model.js";
@@ -141,4 +142,39 @@ test("unknown or malformed entries are ignored, and inputs are left untouched", 
   const copy = structuredClone([input, junk]);
   assert.deepEqual(reduce(input, junk), reduce(state(), []));
   assert.deepEqual([input, junk], copy);
+});
+
+test("a later chapter, round or doc narration un-stops a resumed run", () => {
+  const later = [
+    ["chapter", { n: 2 }],
+    ["round", { n: 1, title: "t", summary: [] }],
+    ["doc", { file: "01-prd.md", title: "PRD" }],
+  ];
+  for (const [type, data] of later) {
+    const stop = narration("stop", { reason: "pause" });
+    const resume = narration(type, data);
+    assert.equal(reduce(state(), [stop, resume]).stopped, false, type);
+    // the seq decides, not the position in the array
+    assert.equal(reduce(state(), [resume, stop]).stopped, false, type);
+    assert.equal(reduce(state(), [resume, narration("stop", { reason: "again" })]).stopped, true, type);
+    assert.equal(reduce(state({ status: "stopped_after_specs" }), [stop, resume]).stopped, true, type);
+  }
+  const stop = narration("stop", { reason: "pause" });
+  const others = [fact("round", { n: 1 }), narration("coach", { text: "x" }), narration("chapter", { n: "2" })];
+  assert.equal(reduce(state(), [stop, ...others]).stopped, true);
+});
+
+test("a missing state behaves as an empty one", () => {
+  const events = [narration("coach", { text: "hi" }), command("check")];
+  const empty = reduce({}, events);
+  assert.equal(empty.chapter, 1);
+  assert.deepEqual(reduce(null, events), empty);
+  assert.deepEqual(reduce(undefined, events), empty);
+});
+
+test("an entry whose seq was already seen is ignored", () => {
+  const events = [fact("agent_start", { agent_id: "a1", agent_type: "writer" }), command("check")];
+  assert.deepEqual(reduce(state(), [...events, ...events]), reduce(state(), events));
+  const clash = { ...command("test"), seq: events[1].seq };
+  assert.deepEqual(reduce(state(), [...events, clash]).proofs.map((p) => p.kind), ["check"]);
 });

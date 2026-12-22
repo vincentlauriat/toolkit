@@ -32,12 +32,16 @@ function proof(seq, data) {
   };
 }
 
-export function reduce(state, events) {
+export function reduce(snapshotState, events) {
+  const state = snapshotState ?? {}; // the snapshot sends null without a readable state.json
   const status = state.status;
-  let chapter = state.chapter;
+  let chapter = Number.isInteger(state.chapter) ? state.chapter : 1;
   let coach = null;
   let decision = null;
-  let stopped = status === "stopped_after_specs";
+  // a run is resumed when Marcel narrates again after a stop
+  let stopSeq = -Infinity;
+  let resumeSeq = -Infinity;
+  const resumed = (seq) => { resumeSeq = Math.max(resumeSeq, seq); };
   const agents = new Map(); // agent_id -> {role, active}
   const doing = new Map(); // agent_id (null is Marcel) -> last command or written path
   const rounds = new Map(); // n -> round
@@ -68,20 +72,23 @@ export function reduce(state, events) {
   };
 
   const narrations = {
-    chapter({ n }) {
+    chapter({ n }, seq) {
       if (!Number.isInteger(n)) return;
+      resumed(seq);
       chapter = n;
       decision = null;
     },
-    round({ n, title, summary }) {
+    round({ n, title, summary }, seq) {
       if (!Number.isInteger(n)) return;
+      resumed(seq);
       const lines = Array.isArray(summary) ? summary.filter(text) : [];
       rounds.set(n, { n, title: text(title) ?? "", summary: lines });
       decision = null;
     },
-    doc({ file, title }) {
+    doc({ file, title }, seq) {
       const told = docs.find((doc) => doc.file === file);
       if (!told) return;
+      resumed(seq);
       told.title = text(title) ?? told.title;
       if (told.state === "pending") told.state = "writing";
     },
@@ -91,14 +98,17 @@ export function reduce(state, events) {
     decision({ question }) {
       decision = text(question) ?? decision;
     },
-    stop() {
-      stopped = true;
+    stop(_, seq) {
+      stopSeq = Math.max(stopSeq, seq);
     },
   };
 
   const handlers = { fact: facts, narration: narrations };
+  const seen = new Set(); // the stream can repeat what the snapshot already holds
   for (const event of events) {
     if (!isObject(event) || !isObject(event.data)) continue;
+    if (!Number.isInteger(event.seq) || seen.has(event.seq)) continue;
+    seen.add(event.seq);
     if (!Object.hasOwn(handlers, event.kind)) continue;
     const byType = handlers[event.kind];
     if (Object.hasOwn(byType, event.type)) byType[event.type](event.data, event.seq);
@@ -121,6 +131,6 @@ export function reduce(state, events) {
     proofs: proofs.reverse(),
     coach,
     decision,
-    stopped,
+    stopped: status === "stopped_after_specs" || stopSeq > resumeSeq,
   };
 }

@@ -37,8 +37,8 @@ HEREDOC = re.compile(r"""((?<!<)<<(?!<)-?[ \t]*\\?(["']?)([\w-]+)\2[^\n]*\n).*?(
 
 
 def _texts(value) -> str:
-    """Every text of an MCP tool response. Its shape in the hook payload is not documented, so
-    accept them all: a string, a list of content blocks, or a dict holding `content` or `result`."""
+    """Every text of an MCP tool response: a string, a list of content blocks, or a dict holding
+    `content` or `result`. Verified live with Claude Code 2.1.355; the other shapes stay accepted."""
     if isinstance(value, str):
         return value
     if isinstance(value, list):

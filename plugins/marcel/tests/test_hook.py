@@ -148,6 +148,9 @@ class HookTest(unittest.TestCase):
             "unittest errors": ("Ran 12 tests in 0.1s\n\nFAILED (failures=1, errors=2)", (9, 3)),
             "unittest subtests": ("Ran 11 tests in 1.0s\n\nFAILED (failures=31, errors=1)", (0, 32)),
             "unittest setup error": ("Ran 0 tests in 0.0s\n\nFAILED (errors=1)", (0, 1)),
+            "pytest errors": ("==== 1 failed, 2 passed, 2 errors in 0.12s ====", (2, 3)),
+            "pytest error only": ("1 error in 0.50s", (0, 1)),
+            "errors outside the summary": ("handles 1 error\n3 passed in 0.1s", (3, 0)),
             "self-test": ("OK: self-test passed (14/14 mutations caught)", (14, 0)),
             "silent": ("done", None),
         }
@@ -171,6 +174,41 @@ class HookTest(unittest.TestCase):
                 mj.update_state(self.p, test_command=unset)
                 self.hook(self.bash("ls"))
                 self.assertEqual(self.last_fact()[1]["tag"], "other")
+
+    def test_check_tag_needs_an_execution(self):
+        self.start_run()
+        executed = [
+            CHECK, "python scripts/check.py", "cd docs && /usr/bin/python3.12 -I ../check.py .",
+            'python3 -I "/My Plugins/scripts/check.py" docs/specs', "LANG=C python3 -W error check.py",
+        ]
+        read = [
+            "cat check.py", "grep -n python check.py", "grep python3 skills/check.py",
+            "echo python3 check.py", "python3 -m py_compile check.py", "python3 other.py check.py",
+            "python3 my-check.py",
+        ]
+        for tag, commands in (("check", executed), ("other", read)):
+            for command in commands:
+                with self.subTest(command=command):
+                    self.hook(self.bash(command))
+                    self.assertEqual(self.last_fact()[1]["tag"], tag)
+
+    def test_failed_counts_are_not_ok(self):
+        self.start_run(test_command="npm test")
+        self.hook(self.bash("npm test | tail -5", stdout="Tests: 2 failed, 5 passed"))
+        data = self.last_fact()[1]
+        self.assertEqual((data["tag"], data["ok"], data["exit_code"]), ("test", False, 0))
+        self.hook(self.bash("npm test | tail -5", stdout="Tests: 5 passed"))
+        self.assertIs(self.last_fact()[1]["ok"], True)
+
+    def test_background_command_is_not_a_proof(self):
+        self.start_run(test_command="npm test")
+        for command in ("npm test", CHECK):
+            with self.subTest(command=command):
+                payload = self.bash(command)
+                payload["tool_input"]["run_in_background"] = True
+                self.hook(payload)
+                data = self.last_fact()[1]
+                self.assertEqual((data["tag"], data["counts"]), ("other", None))
 
     def test_file_write_inside_only(self):
         self.start_run()

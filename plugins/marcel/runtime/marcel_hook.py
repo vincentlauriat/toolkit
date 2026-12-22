@@ -12,6 +12,15 @@ from pathlib import Path
 
 FILE_TOOLS = ("Write", "Edit", "MultiEdit")
 
+# check.py run by a Python interpreter in command position; reading or naming it proves nothing
+CHECK_RUN = re.compile(
+    r"(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*"  # start of a command, after its environment variables
+    r"(?:[^\s;&|]*/)?python(?:\d(?:\.\d+)?)?\s+"
+    r"(?:-[WX]\s+\S+\s+|-[bBdEhiIOPqsSuv]+\s+)*"  # interpreter options; -c and -m run something else
+    r"""(?:"(?:[^"]*/)?check\.py"|'(?:[^']*/)?check\.py'|(?:[^\s;&|"']*/)?check\.py)"""
+    r"(?=$|[\s;&|)<>])"
+)
+
 
 def fields(payload: dict) -> dict:
     """The only place that knows the hook payload schema."""
@@ -36,13 +45,14 @@ def fields(payload: dict) -> dict:
     return {
         "event": event, "tool": payload.get("tool_name"),
         "agent_id": payload.get("agent_id"), "agent_type": payload.get("agent_type"),
-        "command": tool_input.get("command"), "file_path": tool_input.get("file_path"),
+        "command": tool_input.get("command"),
+        "background": bool(tool_input.get("run_in_background")), "file_path": tool_input.get("file_path"),
         "exit_code": exit_code, "ok": ok, "output": output,
     }
 
 
 def tag(command: str, test_command: str | None) -> str:
-    if re.search(r"\bcheck\.py\b", command):
+    if CHECK_RUN.search(command):
         return "check"
     if test_command and test_command in command:
         return "test"
@@ -64,13 +74,18 @@ def counts(output: str) -> dict | None:
         passed = int(total) - failed - detail.get("skipped", 0)  # negative with failing subtests
         return {"passed": max(0, passed), "failed": failed}
     # Jest and Vitest also count suites and snapshots: their "Tests" line is the one that matters
-    lines = re.findall(r"^[ \t]*Tests\b.*$", output, re.M)
+    # pytest ends with "N failed, N passed, N errors in 0.1s"; errors elsewhere are just prose
+    pytest = re.findall(r"^(?:=+ )?\d+ (?:failed|passed|skipped|errors?)\b.* in \d[\d.]*s\b.*$",
+                        output, re.M)
+    lines = pytest or re.findall(r"^[ \t]*Tests\b.*$", output, re.M)
     summary = lines[-1] if lines else output
+    errors = re.findall(r"\b(\d+) errors?\b", summary) if pytest else []
     passed = re.findall(r"\b(\d+) passed\b", summary)
     failed = re.findall(r"\b(\d+) failed\b", summary)
-    if not passed and not failed:
+    if not passed and not failed and not errors:
         return None
-    return {"passed": int(passed[-1]) if passed else 0, "failed": int(failed[-1]) if failed else 0}
+    return {"passed": int(passed[-1]) if passed else 0,
+            "failed": sum(int(found[-1]) for found in (failed, errors) if found)}
 
 
 def fact(event: dict, project: Path, state: dict, redact) -> tuple | None:
@@ -85,11 +100,13 @@ def fact(event: dict, project: Path, state: dict, redact) -> tuple | None:
         return None
     command, file_path = event["command"], event["file_path"]
     if tool == "Bash" and isinstance(command, str):
-        label = tag(command, state.get("test_command"))  # from the raw command, before redaction
+        # from the raw command, before redaction; a background command has not finished yet
+        label = "other" if event["background"] else tag(command, state.get("test_command"))
+        found = counts(event["output"]) if label != "other" else None
         return "command", {
-            "command": redact(command), "exit_code": event["exit_code"], "ok": event["ok"],
+            "command": redact(command), "exit_code": event["exit_code"], "ok": event["ok"] and not (found and found["failed"]),
             "tag": label, "agent_id": agent_id,
-            "counts": counts(event["output"]) if label != "other" else None,
+            "counts": found,
         }
     if name == "PostToolUse" and tool in FILE_TOOLS and isinstance(file_path, str):
         root = project.resolve()

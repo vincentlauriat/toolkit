@@ -27,7 +27,7 @@ SPEC_NAMES = frozenset({
     "04-design-brief.md", "05-data-model.md", "06-implementation-plan.md",
 })
 CONTENT_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
-COOKIE = "marcel_key"
+COOKIE = "marcel_key"  # suffixed with the port: cookies are not scoped by port
 KEY_ENV = "MARCEL_KEY"
 LOG = "server.log"
 POLL_SECONDS = 0.25
@@ -60,6 +60,7 @@ class Server(ThreadingHTTPServer):
         # HTTPServer.server_bind resolves the host name, which can stall for seconds
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
+        self.cookie_name = f"{COOKIE}_{self.server_port}"
 
     def touch(self):
         self.last_activity = time.monotonic()
@@ -109,7 +110,7 @@ class Handler(BaseHTTPRequestHandler):
         # parsed by hand: SimpleCookie gives up on the odd cookies of other apps on 127.0.0.1
         for part in self.headers.get("Cookie", "").split(";"):
             name, _, value = part.strip().partition("=")
-            if name == COOKIE:
+            if name == self.server.cookie_name:
                 return value
         return None
 
@@ -121,7 +122,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")  # the URL carries the key
         if getattr(self, "new_cookie", False):
             self.send_header(
-                "Set-Cookie", f"{COOKIE}={self.server.key}; Path=/; HttpOnly; SameSite=Strict")
+                "Set-Cookie", f"{self.server.cookie_name}={self.server.key}; Path=/; HttpOnly; SameSite=Strict")
 
     def _send(self, status: int, body: bytes, content_type: str):
         self._headers(status, content_type)

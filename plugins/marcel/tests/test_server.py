@@ -155,12 +155,37 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(snapshot["events"], mj.read(self.p))
         self.assertNotIn(self.key.encode(), body)
         cookie = headers["Set-Cookie"]
-        self.assertEqual(cookie, f"marcel_key={self.key}; Path=/; HttpOnly; SameSite=Strict")
+        self.assertEqual(cookie, f"marcel_key_{self.port}={self.key}; Path=/; HttpOnly; SameSite=Strict")
         # the cookie alone is enough, even next to another local app's odd cookie
-        status, _, _ = self.get("/", headers={"Cookie": f"a b=[1]; marcel_key={self.key}"})
+        status, _, _ = self.get("/", headers={"Cookie": f"a b=[1]; marcel_key_{self.port}={self.key}"})
         self.assertEqual(status, 200)
-        self.assertEqual(self.get("/", headers={"Cookie": "marcel_key=wrong"})[0], 403)
+        self.assertEqual(self.get("/", headers={"Cookie": f"marcel_key_{self.port}=wrong"})[0], 403)
         self.assertNotIn(self.key, (self.p / ".marcel" / "server.log").read_text())
+
+    def test_two_rooms_keep_their_own_cookie(self):
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        mj.init_run(Path(other.name), "en", "new")
+        first = self.start()
+        cookie_a = self.get("/", key=True)[1]["Set-Cookie"].split(";")[0]
+        project, self.p = self.p, Path(other.name)
+        self.addCleanup(setattr, self, "p", project)
+        self.addCleanup(self._kill_all)  # stops the second server, before `p` is restored
+        self.start()
+        cookie_b = self.get("/", key=True)[1]["Set-Cookie"].split(";")[0]
+        self.assertNotEqual(cookie_a.split("=")[0], cookie_b.split("=")[0])
+
+        def status(port, cookie):
+            self.port = port
+            return self.get("/api/snapshot", headers={"Cookie": cookie})[0]
+
+        port_a, port_b = first["port"], self.port
+        jar = f"{cookie_a}; {cookie_b}"  # the browser sends both to both ports
+        self.assertEqual((status(port_a, jar), status(port_b, jar)), (200, 200))
+        self.assertEqual(status(port_b, cookie_a), 403)
+        # the right key under the other room's name is not accepted either
+        name_a, key_b = cookie_a.split("=")[0], cookie_b.split("=")[1]
+        self.assertEqual(status(port_b, f"{name_a}={key_b}"), 403)
 
     def test_static_room(self):
         self.start()

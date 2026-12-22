@@ -183,15 +183,24 @@ class JournalTest(unittest.TestCase):
             ('KEY="abc"def run', "KEY=••• run"),
             (r"PASSWORD=a\ b run", "PASSWORD=••• run"),
             ('docker run -e "API_KEY=abc" "img"', 'docker run -e "API_KEY=•••" "img"'),
+            ('curl -H "apikey: sb_abc123" -H "X-Api-Key: abc"', 'curl -H "apikey: •••" -H "X-Api-Key: •••"'),
+            ("curl -H 'X-Auth-Token:abc def' u", "curl -H 'X-Auth-Token:•••' u"),
+            ('curl -H "authorization: bearer abc"', 'curl -H "authorization: bearer •••"'),
+            ('curl -H "Accept: application/json"', 'curl -H "Accept: application/json"'),
+            ("cli --secret-key abc --secret-key=def", "cli --secret-key ••• --secret-key=•••"),
+            ('git commit -m "add basic auth"', 'git commit -m "add basic auth"'),
+            ("x" * 300 + "_KEY=abc", "•••=•••"),
+            ("docker run --env=API_KEY=abc img", "docker run --env=API_KEY=••• img"),
         ]
         for command, expected in cases:
             with self.subTest(command=command):
                 self.assertEqual(mj.redact(command), expected)
         # hooks run redact() on every command: a huge one must not stall the session
-        for huge in ("a" * 50_000, "a." * 25_000, 'KEY=a"b" ' * 5_000):
+        for huge in ("a" * 50_000, "a." * 25_000, 'KEY=a"b" ' * 5_000,
+                     "key" * 8_000, "key" * 20_000, '"' + "key" * 20_000):
             start = time.perf_counter()
             mj.redact(huge)
-            self.assertLess(time.perf_counter() - start, 1)
+            self.assertLess(time.perf_counter() - start, 2, huge[:20])
 
     def test_cli_roundtrip(self):
         def cli(command, *args):

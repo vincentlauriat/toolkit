@@ -193,18 +193,27 @@ _BARE = r"""[^\s"';&|\\]+|\\."""
 # part, it closes the string around the assignment: -e "KEY=abc" "next".
 _VALUE = (rf"""(?:{_QUOTED}|{_BARE})"""
           rf"""(?:{_BARE}|(?!["'](?:[\s;&|),\]}}>]|$))(?:{_QUOTED}))*""")
+# Lazy scan up to a keyword inside a name. A lookahead is never re-entered, which avoids the
+# quadratic backtracking of `name*KEYWORD name*` on runs such as "keykeykey...".
+_SECRET_AHEAD = r"[A-Za-z0-9_\-]*?"
 _REDACTIONS = [
-    # Bearer and Basic first, so that `Authorization=Bearer x` does not leave x behind
-    (re.compile(r"""\b((?:Bearer|Basic)\s+)(?:"[^"]*"|'[^']*'|[^\s"']+)""", re.I), r"\1" + _HIDDEN),
+    # Bearer and Basic first, so that `Authorization=Bearer x` does not leave x behind.
+    # Case-sensitive: "add basic auth" is prose.
+    (re.compile(r"""\b((?:Bearer|Basic)\s+)(?:"[^"]*"|'[^']*'|[^\s"']+)"""), r"\1" + _HIDDEN),
+    # quoted header: "X-Api-Key: value", keeping the authorization scheme if any
+    (re.compile(
+        rf"""(["'])(?={_SECRET_AHEAD}(?:KEY|TOKEN|SECRET|AUTH|PASSWORD))"""
+        r"""([A-Za-z0-9_\-]+:[ \t]*(?:(?:Bearer|Basic|Token)[ \t]+)?)"""
+        r"""(?!\1)\S(?:(?!\1)[^\r\n])*""", re.I), r"\1\2" + _HIDDEN),
     # password of a URL: scheme://user:password@host
     (re.compile(r"""(?<![A-Za-z0-9+.\-])([A-Za-z][A-Za-z0-9+.\-]*://[^\s/:@"']*:)[^\s/"']+(?=@)"""),
      r"\1" + _HIDDEN),
-    # the lookbehind stops rescans from every position of a long run (quadratic time)
+    # linear: one start per run (lookbehind), one scan for the keyword (lookahead), one for the name
     (re.compile(
-        r"(?<![A-Za-z0-9_\-])([A-Za-z0-9_\-]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|AUTH|CREDENTIAL)"
-        rf"[A-Za-z0-9_\-]*=){_VALUE}", re.I), r"\1" + _HIDDEN),
+        rf"(?<![A-Za-z0-9_\-])(?={_SECRET_AHEAD}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|AUTH|CREDENTIAL))"
+        rf"([A-Za-z0-9_\-]+=){_VALUE}", re.I), r"\1" + _HIDDEN),
     (re.compile(
-        r"(--(?:password|token|secret|api-key|apikey|access-token|auth-token)(?:=|\s+(?!--)))"
+        r"(--(?:password|token|secret|api-key|apikey|secret-key|access-token|auth-token)(?:=|\s+(?!--)))"
         + _VALUE, re.I), r"\1" + _HIDDEN),
     (re.compile(r"[A-Za-z0-9_\-]{32,}"), _HIDDEN),
 ]

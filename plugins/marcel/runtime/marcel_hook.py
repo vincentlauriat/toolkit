@@ -7,11 +7,16 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import sys
 import unicodedata
 from pathlib import Path
 
 FILE_TOOLS = ("Write", "Edit", "MultiEdit")
+# the plugin's MCP tool (.mcp.json server "room", tool "room"): runs the room's scripts and the checker
+ROOM_TOOL = "mcp__plugin_marcel_room__room"
+# a `room` check is journaled as the checker command it runs
+ROOM_CHECK = ("python3", "-I", "skills/marcel/check.py")
 
 # a Python interpreter in command position, up to the script it runs
 PYTHON_RUN = (
@@ -31,30 +36,59 @@ HEREDOC = re.compile(r"""((?<!<)<<(?!<)-?[ \t]*\\?(["']?)([\w-]+)\2[^\n]*\n).*?(
                      re.M | re.S)
 
 
+def _texts(value) -> str:
+    """Every text of an MCP tool response. Its shape in the hook payload is not documented, so
+    accept them all: a string, a list of content blocks, or a dict holding `content` or `result`."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return "\n".join(_texts(item) for item in value)
+    if isinstance(value, dict):
+        if value.get("type") == "text":
+            return str(value.get("text") or "")
+        for key in ("content", "result"):
+            if key in value:
+                return _texts(value[key])
+    return ""
+
+
 def fields(payload: dict) -> dict:
     """The only place that knows the hook payload schema."""
-    tool_input = payload.get("tool_input")
+    tool, tool_input = payload.get("tool_name"), payload.get("tool_input")
     tool_input = tool_input if isinstance(tool_input, dict) else {}
-    response = payload.get("tool_response")
-    response = response if isinstance(response, dict) else {}
+    raw_response = payload.get("tool_response")
+    response = raw_response if isinstance(raw_response, dict) else {}
     event = payload.get("hook_event_name")
+    room = tool == ROOM_TOOL
+    command = tool_input.get("command")
+    room_action = tool_input.get("action") if room else None
+    if room:
+        args = tool_input.get("args")
+        valid = isinstance(args, list) and all(isinstance(a, str) for a in args)
+        command = shlex.join([*ROOM_CHECK, *args]) if room_action == "check" and valid else None
 
     exit_code, ok, output = None, False, ""
     if event == "PostToolUseFailure":
         output = str(payload.get("error") or "")
-        first_line = re.match(r"Exit code (\d+)[^\n]*\n?", output)
-        if first_line:
-            exit_code, output = int(first_line[1]), output[first_line.end():]
+    elif event == "PostToolUse" and room:
+        # the server marks a failed script as an error, its first line being "Exit code N"
+        if response.get("isError") is not True:
+            exit_code, ok = 0, True
+        output = _texts(raw_response)
     elif event == "PostToolUse":
         # no exit code here: the event itself means success, unless the command was interrupted
         if not response.get("interrupted"):
             exit_code, ok = 0, True
         output = f"{response.get('stdout') or ''}\n{response.get('stderr') or ''}"
+    first_line = (re.match(r"Exit code (\d+)[^\n]*\n?", output)
+                  if event == "PostToolUseFailure" or (room and not ok) else None)
+    if first_line:
+        exit_code, output = int(first_line[1]), output[first_line.end():]
 
     return {
-        "event": event, "tool": payload.get("tool_name"),
+        "event": event, "tool": tool,
         "agent_id": payload.get("agent_id"), "agent_type": payload.get("agent_type"),
-        "command": tool_input.get("command"),
+        "command": command, "room_action": room_action,
         "background": bool(tool_input.get("run_in_background")), "file_path": tool_input.get("file_path"),
         "exit_code": exit_code, "ok": ok, "output": output,
     }
@@ -147,7 +181,9 @@ def fact(event: dict, project: Path, state: dict, redact) -> tuple | None:
     if name not in ("PostToolUse", "PostToolUseFailure"):
         return None
     command, file_path = event["command"], event["file_path"]
-    if tool == "Bash" and isinstance(command, str):
+    if tool == ROOM_TOOL and event["room_action"] != "check":
+        return None  # the control room does not report on itself
+    if tool in ("Bash", ROOM_TOOL) and isinstance(command, str):
         # from the raw command, before redaction; a background command has not finished yet
         test_command = state.get("test_command")
         label = "other" if event["background"] else tag(command, test_command)

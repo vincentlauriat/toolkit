@@ -15,6 +15,9 @@ sys.path.insert(0, str(RUNTIME))
 import marcel_journal as mj  # noqa: E402
 
 CHECK = "python3 -I /plugins/marcel/skills/marcel/check.py docs/specs"
+ROOM_TOOL = "mcp__plugin_marcel_room__room"
+# how a `room` check is journaled: the checker command it runs
+ROOM_CHECK = "python3 -I skills/marcel/check.py /p/docs/specs"
 PASS = "OK: all checks pass\n"
 # what the real checker prints for --help or a wrong argument count (stderr, exit 1)
 REAL_USAGE = subprocess.run(
@@ -60,6 +63,19 @@ class HookTest(unittest.TestCase):
             "hook_event_name": "PostToolUseFailure", "cwd": str(self.p), "tool_name": "Bash",
             "tool_input": {"command": command}, "error": error, "is_interrupt": False,
         }
+
+    def room(self, action, args, response=None, error=None, **extra):
+        """A call of the plugin's `room` MCP tool; `error` makes it a PostToolUseFailure event."""
+        payload = {
+            "hook_event_name": "PostToolUseFailure" if error is not None else "PostToolUse",
+            "cwd": str(self.p), "tool_name": ROOM_TOOL, "tool_input": {"action": action, "args": args},
+            **extra,
+        }
+        if error is not None:
+            payload["error"] = error
+        else:
+            payload["tool_response"] = response
+        return payload
 
     def last_fact(self):
         entry = mj.read(self.p)[-1]
@@ -339,6 +355,81 @@ class HookTest(unittest.TestCase):
                 data = self.last_fact()[1]
                 self.assertEqual((data["tag"], data["ok"], data["counts"]), (tag, ok, found))
 
+    def test_room_check_proof_from_every_response_shape(self):
+        self.start_run()
+        text = "OK: all checks pass"
+        block = {"type": "text", "text": text}
+        for response in (text, [block], {"content": [block]}, {"result": text},
+                         {"result": {"content": [{"type": "image", "data": "x"}, block]}},
+                         {"content": [block], "isError": False}):
+            with self.subTest(response=response):
+                self.hook(self.room("check", ["/p/docs/specs"], response, agent_id="a1"))
+                self.assertEqual(self.last_fact(), ("command", {
+                    "command": ROOM_CHECK, "exit_code": 0, "ok": True, "tag": "check",
+                    "agent_id": "a1", "counts": {"passed": 0, "failed": 0},
+                }))
+        self.hook(self.room("check", ["/p/docs/specs", "--self-test"],
+                            [{"type": "text", "text": "OK: self-test passed (5/5 mutations caught)"}]))
+        data = self.last_fact()[1]
+        self.assertEqual((data["command"], data["counts"]), (ROOM_CHECK + " --self-test",
+                                                             {"passed": 5, "failed": 0}))
+
+    def test_room_check_failures(self):
+        self.start_run()
+        cases = [
+            # a failing check comes back as an error result, on either event
+            (self.room("check", ["/p/docs/specs"], {"content": [{"type": "text", "text":
+                       "Exit code 1\nFAIL a\n2 problem(s)"}], "isError": True}),
+             "check", False, 1, {"passed": 0, "failed": 2}),
+            (self.room("check", ["/p/docs/specs"], error="Exit code 1\nFAIL a\n2 problem(s)"),
+             "check", False, 1, {"passed": 0, "failed": 2}),
+            (self.room("check", ["/p/docs/specs"], error="FAIL a\n2 problem(s)"),
+             "check", False, None, {"passed": 0, "failed": 2}),
+            # the checker failed without a verdict line: a failed check, never a pass
+            (self.room("check", ["/p/docs/specs"], error="Exit code 1\n"), "check", False, 1, None),
+            # its usage message is no proof, through the tool as through Bash
+            (self.room("check", ["--help"], error="Exit code 1\n" + REAL_USAGE), "other", False, 1, None),
+            (self.room("check", ["a", "b"], {"content": [{"type": "text", "text":
+                       "Exit code 1\n" + REAL_USAGE}], "isError": True}), "other", False, 1, None),
+            # an error message of the tool itself proves nothing
+            (self.room("check", ["/p/docs/specs"], error="timed out after 120 s"), "other", False, None, None),
+            (self.room("check", ["/p/docs/specs"], "nothing we know"), "other", True, 0, None),
+        ]
+        for payload, tag, ok, exit_code, found in cases:
+            with self.subTest(payload=payload):
+                self.hook(payload)
+                data = self.last_fact()[1]
+                self.assertEqual((data["tag"], data["ok"], data["exit_code"], data["counts"]),
+                                 (tag, ok, exit_code, found))
+
+    def test_room_journal_and_server_are_not_facts(self):
+        self.start_run()
+        for action, args in (("journal", ["narrate", "coach", "--project", "/p", "--data",
+                                          '{"text":"python3 -I /x/skills/marcel/check.py docs"}']),
+                             ("journal", ["status", "--project", "/p"]),
+                             ("server", ["start", "--project", "/p", "--open"])):
+            with self.subTest(action=action, args=args):
+                self.hook(self.room(action, args, PASS))
+                self.hook(self.room(action, args, error="Exit code 2\nOK: all checks pass"))
+        for bad in ({"action": "check"}, {"action": "check", "args": "docs"}, {"action": "rm", "args": []},
+                    "check", None):
+            with self.subTest(tool_input=bad):
+                payload = self.room("check", [], PASS)
+                payload["tool_input"] = bad
+                self.hook(payload)
+        self.assertEqual(mj.read(self.p), [])
+
+    def test_room_init_binds_the_session(self):
+        self.start_run()
+        init = ["init", "--project", "/p", "--lang", "fr", "--mode", "new"]
+        self.hook(self.room("journal", init, '{"lang": "fr"}', session_id="s1"))
+        self.assertEqual(mj.read(self.p), [])
+        self.assertEqual(mj.load_state(self.p)["session_id"], "s1")
+        self.hook(self.room("check", ["/p/docs/specs"], PASS, session_id="other"))
+        self.assertEqual(mj.read(self.p), [])
+        self.hook(self.room("check", ["/p/docs/specs"], PASS, session_id="s1"))
+        self.assertEqual(self.last_fact()[1]["tag"], "check")
+
     def test_session_is_adopted_then_enforced(self):
         self.start_run()
         init = 'python3 "/x/skills/marcel"/../../runtime/marcel_journal.py init --project /p --lang fr --mode new'
@@ -457,8 +548,13 @@ class HookTest(unittest.TestCase):
                         self.assertEqual(entry["timeout"], 5)
                         self.assertIn("${CLAUDE_PLUGIN_ROOT}", entry["command"])
                         self.assertIn("/runtime/marcel_hook.py", entry["command"])
-        self.assertEqual([g["matcher"] for g in hooks["PostToolUse"]], ["Bash|Write|Edit|MultiEdit"])
-        self.assertEqual([g["matcher"] for g in hooks["PostToolUseFailure"]], ["Bash"])
+        self.assertEqual([g["matcher"] for g in hooks["PostToolUse"]],
+                         [f"Bash|Write|Edit|MultiEdit|{ROOM_TOOL}"])
+        self.assertEqual([g["matcher"] for g in hooks["PostToolUseFailure"]], [f"Bash|{ROOM_TOOL}"])
+        # the plugin's MCP server is the one the matcher names: plugin_<plugin>_<server>__<tool>
+        servers = json.loads((ROOT / ".mcp.json").read_text())["mcpServers"]
+        self.assertEqual(list(servers), ["room"])
+        self.assertEqual(ROOM_TOOL, "mcp__plugin_marcel_room__room")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,271 @@
+import http.client
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
+sys.path.insert(0, str(RUNTIME))
+
+import marcel_journal as mj  # noqa: E402
+
+SERVER = RUNTIME / "marcel_server.py"
+
+
+def _gone(pid, timeout=3.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.02)
+    return False
+
+
+class ServerTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.p = Path(tmp.name)
+        mj.init_run(self.p, "fr", "new")
+        self.pids = set()
+        self.addCleanup(self._kill_all)  # runs before tmp.cleanup, even when a test fails
+
+    def _kill_all(self):
+        server = (mj.load_state(self.p) or {}).get("server") or {}
+        if server.get("key"):
+            self.cli("stop")
+        for pid in self.pids:
+            if not _gone(pid, 0.5):
+                os.kill(pid, signal.SIGKILL)
+
+    def cli(self, command, *args, code=0, env=None):
+        run = subprocess.run(
+            [sys.executable, str(SERVER), command, "--project", str(self.p), *args],
+            capture_output=True, text=True, timeout=20, env=env)
+        self.assertEqual(run.returncode, code, run.stdout + run.stderr)
+        self.assertEqual(len(run.stdout.splitlines()), 1, run.stdout + run.stderr)
+        return json.loads(run.stdout)
+
+    def start(self, *args, **kwargs):
+        info = self.cli("start", *args, **kwargs)
+        self.pids.add(info["pid"])
+        self.port = info["port"]
+        self.key = parse_qs(urlsplit(info["url"]).query)["key"][0]
+        return info
+
+    def get(self, path, key=False, headers=None):
+        """Raw request: http.client sends `..` as is, without normalising it."""
+        if key:
+            path += ("&" if "?" in path else "?") + "key=" + self.key
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            conn.request("GET", path, headers=headers or {})
+            response = conn.getresponse()
+            return response.status, dict(response.getheaders()), response.read()
+        finally:
+            conn.close()
+
+    def stream(self, path, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=2)
+        self.addCleanup(conn.close)
+        conn.request("GET", f"{path}&key={self.key}", headers=headers or {})
+        response = conn.getresponse()
+        self.addCleanup(response.close)
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.getheader("Content-Type"), "text/event-stream")
+        return response
+
+    def next_event(self, response):
+        fields = {}
+        while True:
+            line = response.readline().decode().rstrip("\n")
+            if not line and "data" in fields:
+                return int(fields["id"]), json.loads(fields["data"])
+            name, _, value = line.partition(": ")
+            fields[name] = value
+
+    def test_start_is_idempotent(self):
+        first = self.start()
+        second = self.start()
+        self.assertEqual((second["pid"], second["url"]), (first["pid"], first["url"]))
+        self.assertEqual(mj.load_state(self.p)["server"], {**first, "key": self.key})
+        self.assertEqual(first["url"], f"http://127.0.0.1:{self.port}/?key={self.key}")
+        self.assertEqual(self.cli("status"), {"running": True, "url": first["url"]})
+
+    def test_start_without_a_run_fails(self):
+        (self.p / ".marcel" / "state.json").unlink()
+        self.assertIn("error", self.cli("start", code=2))
+        self.assertEqual(self.cli("status"), {"running": False, "url": None})
+        self.assertEqual(self.cli("stop"), {"stopped": True})
+
+    def test_serves_a_stopped_run(self):
+        mj.update_state(self.p, status="stopped_after_specs")
+        self.start()
+        status, _, body = self.get("/api/snapshot", key=True)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["state"]["status"], "stopped_after_specs")
+
+    def test_start_replaces_a_dead_server(self):
+        first = self.start()
+        os.kill(first["pid"], signal.SIGKILL)
+        self.assertTrue(_gone(first["pid"]))
+        self.assertEqual(self.cli("status"), {"running": False, "url": None})
+        self.assertNotEqual(self.start()["pid"], first["pid"])
+
+    def test_stop_never_signals_a_foreign_process(self):
+        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        mj.update_state(self.p, server={"port": port, "key": "k", "pid": other.pid, "url": "u"})
+        self.assertEqual(self.cli("stop"), {"stopped": True})
+        self.assertIsNone(other.poll())
+        self.assertIsNone(mj.load_state(self.p)["server"])
+
+    def test_rejects_without_key(self):
+        self.start()
+        mj.append(self.p, "narration", "note", {"text": "hi"})
+        for path in ("/", "/room/room.css", "/specs/01-prd.md", "/api/snapshot",
+                     "/api/stream?since=0", "/nope", "/api/snapshot?key=wrong",
+                     "/api/snapshot?key=%C3%A9"):
+            status, _, body = self.get(path)
+            self.assertEqual(status, 403, path)
+            self.assertNotIn(b"hi", body)
+        status, headers, body = self.get("/health")
+        self.assertEqual((status, body), (200, b"ok"))
+        self.assertNotIn("Set-Cookie", headers)
+
+        status, headers, body = self.get("/api/snapshot", key=True)
+        self.assertEqual(status, 200)
+        snapshot = json.loads(body)
+        self.assertEqual(snapshot["state"]["status"], "active")
+        self.assertEqual(snapshot["state"]["server"]["url"], f"http://127.0.0.1:{self.port}/")
+        self.assertEqual(snapshot["events"], mj.read(self.p))
+        self.assertNotIn(self.key.encode(), body)
+        cookie = headers["Set-Cookie"]
+        self.assertEqual(cookie, f"marcel_key={self.key}; Path=/; HttpOnly; SameSite=Strict")
+        # the cookie alone is enough, even next to another local app's odd cookie
+        status, _, _ = self.get("/", headers={"Cookie": f"a b=[1]; marcel_key={self.key}"})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.get("/", headers={"Cookie": "marcel_key=wrong"})[0], 403)
+        self.assertNotIn(self.key, (self.p / ".marcel" / "server.log").read_text())
+
+    def test_static_room(self):
+        self.start()
+        status, headers, _ = self.get("/room/room.css", key=True)
+        self.assertEqual((status, headers["Content-Type"]), (200, "text/css; charset=utf-8"))
+        for path in ("/", "/room/index.html"):
+            status, headers, body = self.get(path, key=True)
+            self.assertEqual((status, headers["Content-Type"]), (200, "text/html; charset=utf-8"))
+            self.assertIn(b"<title>Marcel</title>", body)
+        for path in ("/room/../runtime/marcel_server.py", "/room/%2e%2e%2fruntime%2fmarcel_server.py",
+                     "/room/..", "/room/", "/room/%00", "/runtime/marcel_server.py"):
+            self.assertEqual(self.get(path, key=True)[0], 404, path)
+
+    def test_specs_path_traversal(self):
+        specs = self.p / "docs" / "specs"
+        specs.mkdir(parents=True)
+        (specs / "01-prd.md").write_text("# PRD é\n", encoding="utf-8")
+        (specs / "secret.md").write_text("TOPSECRET")
+        (self.p / ".env").write_text("TOPSECRET")
+        (specs / "00-overview.md").symlink_to(self.p / ".env")
+        self.start()
+        status, headers, body = self.get("/specs/01-prd.md", key=True)
+        self.assertEqual((status, body.decode()), (200, "# PRD é\n"))
+        self.assertEqual(headers["Content-Type"], "text/markdown; charset=utf-8")
+        for path in ("/specs/../../.env", "/specs/secret.md", "/specs/%2e%2e%2f.env",
+                     "/specs/%2e%2e%2f%2e%2e%2f.env", "/specs/00-overview.md",
+                     "/specs/02-trd.md", "/specs/"):
+            status, _, body = self.get(path, key=True)
+            self.assertEqual(status, 404, path)
+            self.assertNotIn(b"TOPSECRET", body)
+
+    def test_serves_the_seven_spec_files(self):
+        # copied from the file list of skills/marcel/SKILL.md, not from the server
+        names = ["00-overview.md", "01-prd.md", "02-trd.md", "03-user-flows.md",
+                 "04-design-brief.md", "05-data-model.md", "06-implementation-plan.md"]
+        specs = self.p / "docs" / "specs"
+        specs.mkdir(parents=True)
+        for name in names:
+            (specs / name).write_text(f"# {name}\n")
+        self.start()
+        for name in names:
+            status, _, body = self.get(f"/specs/{name}", key=True)
+            self.assertEqual((status, body), (200, f"# {name}\n".encode()), name)
+
+    def test_stream_delivers_new_entries(self):
+        self.start()
+        response = self.stream("/api/stream?since=0")
+        started = time.monotonic()
+        entry = mj.append(self.p, "narration", "note", {"text": "hello"})
+        self.assertEqual(self.next_event(response), (entry["seq"], entry))
+        self.assertLess(time.monotonic() - started, 2)
+
+    def test_stream_resumes_after_last_event_id(self):
+        entries = [mj.append(self.p, "fact", "ping", {"i": i}) for i in range(3)]
+        self.start()
+        response = self.stream("/api/stream?since=0", {"Last-Event-ID": "2"})
+        self.assertEqual(self.next_event(response), (3, entries[2]))
+        response = self.stream("/api/stream?since=1", {"Last-Event-ID": "junk"})
+        self.assertEqual(self.next_event(response), (2, entries[1]))
+
+    def test_stop(self):
+        pid = self.start()["pid"]
+        self.assertEqual(self.cli("stop"), {"stopped": True})
+        self.assertTrue(_gone(pid))
+        self.assertIsNone(mj.load_state(self.p)["server"])
+        self.assertEqual(self.cli("status"), {"running": False, "url": None})
+
+    @unittest.skipIf(sys.platform == "win32", "fake opener is a shell script")
+    def test_open_opens_the_url(self):
+        bin_dir, seen = self.p / "bin", self.p / "opened"
+        bin_dir.mkdir()
+        opener = bin_dir / ("open" if sys.platform == "darwin" else "xdg-open")
+        opener.write_text(f'#!/bin/sh\necho "$1" >> "{seen}"\n')
+        opener.chmod(0o755)
+        env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+        urls = [self.start("--open", env=env)["url"] for _ in range(2)]
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            if seen.exists() and len(seen.read_text().splitlines()) == 2:
+                break
+            time.sleep(0.02)
+        self.assertEqual(seen.read_text().splitlines(), urls)
+
+
+class InProcessTest(unittest.TestCase):
+    def setUp(self):
+        import marcel_server
+        self.ms = marcel_server
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.p = Path(tmp.name)
+
+    def test_binds_loopback(self):
+        server = self.ms.make_server(self.p, "k", 0)
+        self.addCleanup(server.server_close)
+        self.assertEqual(server.socket.getsockname()[0], "127.0.0.1")
+
+    def test_exits_when_idle(self):
+        server = self.ms.make_server(self.p, "k", 0)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=self.ms.run, args=(server, 0.3), daemon=True)
+        thread.start()
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+
+
+if __name__ == "__main__":
+    unittest.main()

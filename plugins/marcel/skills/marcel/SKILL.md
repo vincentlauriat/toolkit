@@ -93,7 +93,7 @@ A local web page that shows the run as it happens. You only *narrate* what you t
 | `server` | `python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_server.py` |
 | `check` | `python3 -I "${CLAUDE_SKILL_DIR}"/check.py` |
 
-**Only these commands.** During a run, the only commands are `room` calls (or their Bash form when the tool is absent). Write and fix the documents with the file tools (`Write`, `Edit`), never with the shell or a script; no probes (`command -v`, `ls`…) and no ad-hoc scripts, even to compute something: each shell command makes Claude Code ask the user for permission.
+**Only these commands.** From Step 0 to the closing report, the only commands are `room` calls (or their Bash form when the tool is absent). Look at files and code only with `Read`, `Glob` and `Grep`, never `ls`, `find`, `cat`, `git` or any other shell command; write and fix the documents only with `Write` and `Edit`, never with the shell or a script; no probes and no ad-hoc scripts, even to compute something. Each shell command makes Claude Code ask the user for permission. Put the same instruction in the brief of any exploration subagent.
 
 **Asking once.** Claude Code may ask the user once to allow the `room` tool. Just before the first `room` call of the run (before `init`), tell them once, in one plain sentence in their language: « Claude Code peut vous demander une fois d’autoriser Marcel à mettre à jour sa salle de contrôle : choisissez l’option qui dit de ne plus demander, et il ne demandera plus dans ce projet. » Never repeat it; skip it when you use the Bash commands.
 
@@ -149,7 +149,7 @@ If the user asks you to stop it, make this call yourself:
 
 ## Step 0 — Pick the mode
 
-Look at the working directory and the invocation args before asking anything.
+Look at the working directory (with `Glob` and `Read` only) and the invocation args before asking anything.
 
 | Situation | Mode |
 |---|---|
@@ -192,7 +192,7 @@ Document what is there instead of imagining it.
 
 *Control room (also for Evolution):* right after starting it (chapter 2), one `narrate coach` line saying you are reading the code first. The exploration subagent shows up on the page by itself.
 
-1. **Read the code first.** For anything beyond a small repo, delegate to an exploration subagent: stack and versions, entry points, screens/routes, data model, external services, auth, tests, CI, release process. Also read the README and any existing docs.
+1. **Read the code first** (file tools only, see *Only these commands*). For anything beyond a small repo, delegate to an exploration subagent, its brief saying to use only `Read`, `Glob` and `Grep`: stack and versions, entry points, screens/routes, data model, external services, auth, tests, CI, release process. Also read the README and any existing docs.
 2. **Derive rounds 1–4 from the code**, then ask only what the code cannot tell: the real goal and success metric, the audience, what is intentionally out of scope, planned features. Facts from the code get the *observed* marker with the file path; anything inferred gets the *assumption* marker.
 3. **Priorities.** The PRD features table gets a status column **before** the priority: `feature | benefit | status | priority` — the priority stays the last cell (the checker reads it there). Shipped features get P0 or P1; planned features follow the normal P0–P2 rules.
 4. **Existing docs** (README, a root TRD.md or PLAN.md, ARCHITECTURE…) stay where they are: do not edit them. The specs are the framing set (what and why); say in the PRD Open questions which document is the reference for what, and list every contradiction between those docs and the code with the code's version as the default. Also flag links to documents that do not exist.
@@ -227,7 +227,7 @@ Specs exist; do not re-run the interview.
    - **Numbers are stable**: user stories, acceptance criteria and open questions are cited elsewhere — never renumber; append new ones at the end.
    - Refresh any "documented on <date>" line.
 4. Append a line to the PRD's **Revision log** (date, change, documents touched).
-5. Run the verification below, then report what changed per file, plus the top open questions and the next step. "Shipped" means the code is present; say whether its tests were run.
+5. Run the verification below, then report what changed per file, plus the top open questions and the next step. "Shipped" means the code is present. Never run a test suite yourself: say that you did not run the tests, and whether the repository shows they pass (CI status, a test report) or the user ran them.
 
 ## Confirmation (before writing anything)
 

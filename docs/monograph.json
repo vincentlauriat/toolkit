@@ -317,9 +317,9 @@
                 "zh": "需求"
               },
               "p": {
-                "en": "<code>python3</code> for the checker. Optional: <code>mmdc</code> (mermaid-cli) to render the Mermaid diagrams.",
-                "fr": "<code>python3</code> pour le script de contrôle. En option : <code>mmdc</code> (mermaid-cli) pour dessiner les diagrammes Mermaid.",
-                "zh": "檢查腳本需要 <code>python3</code>。選用：<code>mmdc</code>（mermaid-cli）以繪製 Mermaid 圖表。"
+                "en": "<code>python3</code> for the checker. Mermaid diagrams are checked statically; render them yourself with <code>mmdc</code> (mermaid-cli) if you want images.",
+                "fr": "<code>python3</code> pour le script de contrôle. Les diagrammes Mermaid sont vérifiés statiquement ; dessinez-les vous-même avec <code>mmdc</code> (mermaid-cli) si vous voulez des images.",
+                "zh": "檢查腳本需要 <code>python3</code>。Mermaid 圖表只做靜態檢查；若需要圖片，可自行用 <code>mmdc</code>（mermaid-cli）繪製。"
               }
             }
           ]

@@ -1,6 +1,10 @@
 ---
 name: marcel
 description: Use when the user wants to frame, specify or kick off an app or product — a new idea, an existing codebase to document, or existing specs to update. Asks for a PRD, TRD, user flows, UI/UX design brief, data model or implementation plan, says "cadrer une app", "cahier des charges", "specs", "mettre à jour les specs", "frame an app", "write the requirements", "estruturar um app", "estruturar uma aplicação", "especificações", "documento de requisitos", "/marcel", "Marcel", or starts an empty project with only an idea.
+allowed-tools:
+  - 'Bash(python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py *)'
+  - 'Bash(python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_server.py *)'
+  - 'Bash(python3 -I "${CLAUDE_SKILL_DIR}"/check.py *)'
 ---
 
 # Marcel (app specs) — interview, then an overview and 6 framing documents
@@ -78,15 +82,15 @@ Markers go in description, status or task cells — **never in a name cell** (fe
 
 A local web page that shows the run as it happens. You only *narrate* what you tell the user; agents, written files and check results are recorded by the plugin itself. It is optional and best-effort: if `python3` is missing or any command below fails, say so in one line, skip every control room call for the rest of the run and carry on. The interview never waits for it.
 
-`<skill-dir>` is the directory holding this file; `<project>` is the absolute path of the folder the session was opened in (not a subfolder). Do not add `-I` to these commands.
+Claude Code fills in the skill directory in these commands; if it still reads as a variable, put the directory holding this file there instead. `<project>` is the absolute path of the folder the session was opened in (not a subfolder). Run the commands exactly as written, quotes included: do not add `-I` and do not rewrite them, or each one asks the user for permission.
 
 **Start**, in every mode, once Step 0 has picked it and before the first interview question (in Portuguese with no variant signal, ask the variant first). Run all four, in this order:
 
 ```bash
-python3 "<skill-dir>"/../../runtime/marcel_journal.py init --project "<project>" --lang fr --mode new
-python3 "<skill-dir>"/../../runtime/marcel_journal.py set lang=fr mode=new specs_dir=docs/specs --project "<project>"
-python3 "<skill-dir>"/../../runtime/marcel_journal.py chapter 1 --project "<project>"
-python3 "<skill-dir>"/../../runtime/marcel_server.py start --project "<project>" --open
+python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py init --project "<project>" --lang fr --mode new
+python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py set lang=fr mode=new specs_dir=docs/specs --project "<project>"
+python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py chapter 1 --project "<project>"
+python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_server.py start --project "<project>" --open
 ```
 
 - `lang` is exactly `fr`, `en`, `pt-BR` or `pt-PT`, from the conversation language; any other language → `en`. `mode` is `new`, `existing`, `evolution` or `update`. `specs_dir` is the output folder (`.` when the documents are at the project root). The chapter is `1` for `new`, `2` for the other modes.
@@ -96,11 +100,11 @@ python3 "<skill-dir>"/../../runtime/marcel_server.py start --project "<project>"
 **Narrate** (the same words the user got, never new ones, never a secret):
 
 ```bash
-python3 "<skill-dir>"/../../runtime/marcel_journal.py narrate round --project "<project>" --data '{"n":1,"title":"L’idée","summary":["Une liste de courses partagée en famille"]}'
-python3 "<skill-dir>"/../../runtime/marcel_journal.py narrate coach --project "<project>" --data '{"text":"Une hypothèse, c’est un choix que je fais et que vous pouvez changer."}'
-python3 "<skill-dir>"/../../runtime/marcel_journal.py narrate decision --project "<project>" --data '{"question":"Je génère ?"}'
-python3 "<skill-dir>"/../../runtime/marcel_journal.py chapter 2 --project "<project>"
-python3 "<skill-dir>"/../../runtime/marcel_journal.py narrate doc --project "<project>" --data '{"file":"01-prd.md","title":"Produit"}'
+python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py narrate round --project "<project>" --data '{"n":1,"title":"L’idée","summary":["Une liste de courses partagée en famille"]}'
+python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py narrate coach --project "<project>" --data '{"text":"Une hypothèse, c’est un choix que je fais et que vous pouvez changer."}'
+python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py narrate decision --project "<project>" --data '{"question":"Je génère ?"}'
+python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py chapter 2 --project "<project>"
+python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py narrate doc --project "<project>" --data '{"file":"01-prd.md","title":"Produit"}'
 ```
 
 - `--data` is one JSON object between single quotes, on one line. Inside its values: apostrophes as `’`, `"` as `\"`, `\` as `\\`, and no line breaks, or the command fails.
@@ -110,12 +114,19 @@ python3 "<skill-dir>"/../../runtime/marcel_journal.py narrate doc --project "<pr
 **End**, once every file is written and checked:
 
 ```bash
-python3 "<skill-dir>"/../../runtime/marcel_journal.py set status=stopped_after_specs --project "<project>"
-python3 "<skill-dir>"/../../runtime/marcel_journal.py narrate stop --project "<project>" --data '{"reason":"after_specs"}'
-python3 "<skill-dir>"/../../runtime/marcel_server.py start --project "<project>"
+python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py set status=stopped_after_specs --project "<project>"
+python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py narrate stop --project "<project>" --data '{"reason":"after_specs"}'
+python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_server.py start --project "<project>"
 ```
 
-Leave the server running (it stops by itself after 4 idle hours). The last command prints its `url` and `pid`: give both in the closing report, with the stop command, paths filled in: `python3 "<skill-dir>"/../../runtime/marcel_server.py stop --project "<project>"`.
+**Stopped early**: if the user stops before the end, run these two instead of the first two End commands, then the `start` one:
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py set status=stopped_early --project "<project>"
+python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_journal.py narrate stop --project "<project>" --data '{"reason":"early"}'
+```
+
+Leave the server running (it stops by itself after 4 idle hours). The last command prints its `url` and `pid`: give both in the closing report, with the stop command, paths filled in: `python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_server.py stop --project "<project>"`.
 
 ## Step 0 — Pick the mode
 
@@ -229,13 +240,13 @@ Then ask "Je génère ?" via `AskUserQuestion` (Générer / Corriger quelque cho
 Run the shipped checker — do not rewrite it, do not use grep:
 
 ```bash
-python3 -I <skill-dir>/check.py <output-folder>
-python3 -I <skill-dir>/check.py <output-folder> --self-test
+python3 -I "${CLAUDE_SKILL_DIR}"/check.py <output-folder>
+python3 -I "${CLAUDE_SKILL_DIR}"/check.py <output-folder> --self-test
 ```
 
 *Control room:* run the two commands as two separate Bash calls, and both again after any fix; then do the **End** steps.
 
-`<skill-dir>` is the directory holding this file. The checker verifies:
+The skill directory is filled in as in *Control room*. The checker verifies:
 - the 7 files exist and are non-empty;
 - `00-overview.md` links each of the six other documents by file name;
 - no `{{` remains;

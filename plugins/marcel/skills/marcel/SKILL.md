@@ -80,16 +80,18 @@ A local web page that shows the run as it happens. You only *narrate* what you t
 
 `<skill-dir>` is the directory holding this file; `<project>` is the absolute path of the folder the session was opened in (not a subfolder). Do not add `-I` to these commands.
 
-**Start**, in every mode, once Step 0 has picked it and before the first interview question (in Portuguese with no variant signal, ask the variant first):
+**Start**, in every mode, once Step 0 has picked it and before the first interview question (in Portuguese with no variant signal, ask the variant first). Run all four, in this order:
 
 ```bash
 python3 "<skill-dir>"/../../runtime/marcel_journal.py init --project "<project>" --lang fr --mode new
+python3 "<skill-dir>"/../../runtime/marcel_journal.py set lang=fr mode=new specs_dir=docs/specs --project "<project>"
+python3 "<skill-dir>"/../../runtime/marcel_journal.py chapter 1 --project "<project>"
 python3 "<skill-dir>"/../../runtime/marcel_server.py start --project "<project>" --open
 ```
 
-- `--lang` is exactly `fr`, `en`, `pt-BR` or `pt-PT`, from the conversation language; any other language → `en`. `--mode` is `new`, `existing`, `evolution` or `update`. Add `--specs-dir .` when the documents are at the project root.
-- Tell the user in one line, in their language, that a page opened to show what happens, and give the `url` that `start` prints in case it did not. Never show the key anywhere else: do not quote the other output of these commands.
-- **A run already there** (`<project>/.marcel/state.json` exists): read its `status` first, because `init` sets it back to `active`. `init` resumes the run and ignores its flags; `start` reuses or restarts the server. If the status was `active`, continue where it was. Otherwise this is a new pass: run `marcel_journal.py set lang=… mode=… specs_dir=… --project "<project>"`, then `chapter 1` (New app) or `chapter 2`.
+- `lang` is exactly `fr`, `en`, `pt-BR` or `pt-PT`, from the conversation language; any other language → `en`. `mode` is `new`, `existing`, `evolution` or `update`. `specs_dir` is the output folder (`.` when the documents are at the project root). The chapter is `1` for `new`, `2` for the other modes.
+- A run may already be there: `init` then reactivates it but keeps its old settings, which is why `set` and `chapter` always follow; `start` reuses or restarts the server.
+- Tell the user in one line, in their language, that a page opened to show what happens, and give the `url` that `start` prints in case it did not. Never show the key anywhere else.
 
 **Narrate** (the same words the user got, never new ones, never a secret):
 
@@ -101,7 +103,7 @@ python3 "<skill-dir>"/../../runtime/marcel_journal.py chapter 2 --project "<proj
 python3 "<skill-dir>"/../../runtime/marcel_journal.py narrate doc --project "<project>" --data '{"file":"01-prd.md","title":"Produit"}'
 ```
 
-- `--data` is one JSON object between single quotes: write every apostrophe inside it as `’`, or the command breaks.
+- `--data` is one JSON object between single quotes, on one line. Inside its values: apostrophes as `’`, `"` as `\"`, `\` as `\\`, and no line breaks, or the command fails.
 - `round`: `n` is 1–4 and `summary` is a list of strings. `coach`: once per notion, the first time you introduce it. `doc`: `file` is exactly one of the seven file names of the table above.
 - Never narrate that a check passed: only the recorded `check.py` runs show that.
 
@@ -129,7 +131,7 @@ Look at the working directory and the invocation args before asking anything.
 
 Ask in the user's language. Use `AskUserQuestion` for choices (max 4 questions per call, 2–4 options each, recommended option first with "(Recommandé)"), plain chat for open answers. (Existing project and Evolution modes derive these rounds from the code instead — see below.)
 
-*Control room:* start it before round 1; after each round is answered, `narrate round` with the round's title and your one-line reflection.
+*Control room:* start it before round 1; after each round is answered, `narrate round` with the round's title and your one-line reflection. Narrate every round, including one the invocation or earlier answers already covered (your reflection of it).
 
 - **Skip what is already known.** Before each round, drop questions answered by the invocation args, earlier free-text answers (e.g. "pour moi et ma famille" answers Audience), or existing project files.
 - **"Je ne sais pas / propose"** is always acceptable: pick the option yourself, no follow-up question, and flag it as an assumption. In `AskUserQuestion` the automatic *Autre* field carries it: end the first question of each call with « Pas sûr ? Prenez la recommandée. » (once per call, not on every question)
@@ -158,7 +160,7 @@ Not asked, derived: the app's interface language (the conversation language and 
 
 Document what is there instead of imagining it.
 
-*Control room (also for Evolution):* right after starting it, run `chapter 2` and one `narrate coach` line saying you are reading the code first. The exploration subagent shows up on the page by itself.
+*Control room (also for Evolution):* right after starting it (chapter 2), one `narrate coach` line saying you are reading the code first. The exploration subagent shows up on the page by itself.
 
 1. **Read the code first.** For anything beyond a small repo, delegate to an exploration subagent: stack and versions, entry points, screens/routes, data model, external services, auth, tests, CI, release process. Also read the README and any existing docs.
 2. **Derive rounds 1–4 from the code**, then ask only what the code cannot tell: the real goal and success metric, the audience, what is intentionally out of scope, planned features. Facts from the code get the *observed* marker with the file path; anything inferred gets the *assumption* marker.
@@ -183,7 +185,7 @@ Everything in *Existing project mode* applies (read the code first, *observed* m
 
 Specs exist; do not re-run the interview.
 
-*Control room:* start it, run `chapter 2` and one `narrate coach` line saying you are reading what exists; `narrate doc` only for the files you edit.
+*Control room:* start it (chapter 2), then one `narrate coach` line saying you are reading what exists; `narrate doc` only for the files you edit.
 
 1. Read all seven files. Ask once via `AskUserQuestion` (multiSelect): *Ajouter/modifier une fonctionnalité* / *Changement technique* / *Resynchroniser avec le code* / *Autre*, then one plain-chat question on the details.
 2. Run the *Confirmation* step on the **delta only**: what changes, what ripples into other documents, new contradictions.

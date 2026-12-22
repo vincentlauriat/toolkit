@@ -256,6 +256,36 @@ class HookTest(unittest.TestCase):
         self.assertEqual(self.last_fact(), ("file_write", {
             "path": "a.py", "tool": "MultiEdit", "agent_id": "a1"}))
 
+    def test_control_room_commands_are_not_journaled(self):
+        self.start_run()
+        room = '"/plug ins/marcel/skills/marcel"/../../runtime/'
+        for command in (
+            f"python3 {room}marcel_journal.py narrate coach --project /p --data '{{\"text\":\"a\"}}'",
+            f"python3 {room}marcel_server.py start --project /p --open",
+            'python3 "/plug ins/runtime/marcel_journal.py" status --project /p',
+            "cd /p && /usr/bin/python3 runtime/marcel_server.py stop --project .",
+        ):
+            with self.subTest(command=command):
+                self.hook(self.bash(command))
+                self.hook(self.bash_failure(command, "Exit code 2\nboom"))
+                self.assertEqual(mj.read(self.p), [])
+
+    def test_control_room_filter_keeps_other_commands(self):
+        self.start_run(test_command="npm test")
+        for command, label in (
+            ("cat runtime/marcel_journal.py", "other"),
+            ("python3 -m pytest tests/test_marcel_journal.py", "other"),
+            ("python3 runtime/my_marcel_server.py", "other"),
+            (CHECK, "check"),
+            (f"python3 runtime/marcel_journal.py status --project . && {CHECK}", "check"),
+            ("python3 runtime/marcel_server.py status --project . ; npm test", "test"),
+        ):
+            with self.subTest(command=command):
+                before = len(mj.read(self.p))
+                self.hook(self.bash(command))
+                self.assertEqual(len(mj.read(self.p)), before + 1)
+                self.assertEqual(self.last_fact()[1]["tag"], label)
+
     def test_hooks_json_valid(self):
         hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
         self.assertEqual(set(hooks), {"SubagentStart", "SubagentStop",

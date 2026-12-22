@@ -12,12 +12,24 @@ from pathlib import Path
 
 FILE_TOOLS = ("Write", "Edit", "MultiEdit")
 
-# check.py run by a Python interpreter in command position; reading or naming it proves nothing
-CHECK_RUN = re.compile(
+# a Python interpreter in command position, up to the script it runs
+PYTHON_RUN = (
     r"(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*"  # start of a command, after its environment variables
     r"(?:[^\s;&|]*/)?python(?:\d(?:\.\d+)?)?\s+"
     r"(?:-[WX]\s+\S+\s+|-[bBdEhiIOPqsSuv]+\s+)*"  # interpreter options; -c and -m run something else
+)
+# check.py run by it; reading or naming the file proves nothing
+CHECK_RUN = re.compile(
+    PYTHON_RUN +
     r"""(?:"(?:[^"]*/)?check\.py"|'(?:[^']*/)?check\.py'|(?:[^\s;&|"']*/)?check\.py)"""
+    r"(?=$|[\s;&|)<>])"
+)
+# Marcel's own control room scripts; their path may be only partly quoted ("dir"/../runtime/x.py)
+ROOM_SCRIPT = r"marcel_(?:journal|server)\.py"
+ROOM_RUN = re.compile(
+    PYTHON_RUN +
+    rf"""(?:"(?:[^"]*/)?{ROOM_SCRIPT}"|'(?:[^']*/)?{ROOM_SCRIPT}'"""  # wholly quoted path
+    rf"""|(?:(?:"[^"]*"|'[^']*'|[^\s;&|"'])*?/)?{ROOM_SCRIPT})"""
     r"(?=$|[\s;&|)<>])"
 )
 # a heredoc body is data, not commands (the opening line is kept)
@@ -52,6 +64,10 @@ def fields(payload: dict) -> dict:
         "background": bool(tool_input.get("run_in_background")), "file_path": tool_input.get("file_path"),
         "exit_code": exit_code, "ok": ok, "output": output,
     }
+
+
+def runs_room(command: str) -> bool:
+    return bool(ROOM_RUN.search(HEREDOC.sub(r"\1", command)))
 
 
 def tag(command: str, test_command: str | None) -> str:
@@ -126,6 +142,8 @@ def fact(event: dict, project: Path, state: dict, redact) -> tuple | None:
     if tool == "Bash" and isinstance(command, str):
         # from the raw command, before redaction; a background command has not finished yet
         label = "other" if event["background"] else tag(command, state.get("test_command"))
+        if label == "other" and runs_room(command):
+            return None  # the control room does not report on itself
         found = counts(event["output"], command, label) if label != "other" else None
         return "command", {
             "command": redact(command), "exit_code": event["exit_code"], "ok": event["ok"] and not (found and found["failed"]),

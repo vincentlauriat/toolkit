@@ -243,7 +243,17 @@ def _assignment(text: str) -> tuple:
         return key, raw
 
 
-def main(argv: list[str] | None = None) -> None:
+def _printable(state: dict | None) -> dict | None:
+    """State without the session key, which only the URL given by marcel_server.py carries."""
+    if not state or not isinstance(state.get("server"), dict):
+        return state
+    server = {name: value for name, value in state["server"].items() if name != "key"}
+    if isinstance(server.get("url"), str):
+        server["url"] = server["url"].partition("?")[0]
+    return {**state, "server": server}
+
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="marcel_journal.py")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--project", required=True, type=Path)
@@ -262,20 +272,25 @@ def main(argv: list[str] | None = None) -> None:
     command("chapter").add_argument("n", type=int)
     command("set").add_argument("changes", nargs="+", type=_assignment, metavar="KEY=VALUE")
     command("status")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = build_parser()
     args = parser.parse_args(argv)
 
     try:
         if args.command == "init":
-            result = init_run(args.project, args.lang, args.mode, args.specs_dir)
+            result = _printable(init_run(args.project, args.lang, args.mode, args.specs_dir))
         elif args.command == "narrate":
             result = append(args.project, "narration", args.type, args.data)
         elif args.command == "chapter":
             update_state(args.project, chapter=args.n)
             result = append(args.project, "narration", "chapter", {"n": args.n})
         elif args.command == "set":
-            result = update_state(args.project, **dict(args.changes))
+            result = _printable(update_state(args.project, **dict(args.changes)))
         else:
-            result = load_state(args.project)
+            result = _printable(load_state(args.project))
     except RuntimeError as error:
         parser.error(str(error))
     print(json.dumps(result))

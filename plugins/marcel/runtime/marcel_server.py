@@ -343,7 +343,7 @@ def status(project: Path) -> dict:
     return {"running": server is not None, "url": server["url"] if server else None}
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="marcel_server.py")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--project", required=True, type=Path)
@@ -356,6 +356,11 @@ def main(argv: list[str] | None = None) -> int:
     command("stop")
     command("status")
     command("serve").add_argument("--port", required=True, type=int)  # internal: run by `start`
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
     args = parser.parse_args(argv)
     try:
         project = args.project.resolve()

@@ -235,6 +235,27 @@ class JournalTest(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertEqual(cli(*bad).returncode, 2)
 
+    def test_cli_never_prints_the_server_key(self):
+        def cli(command, *args):
+            result = subprocess.run(
+                [sys.executable, str(RUNTIME / "marcel_journal.py"), command,
+                 "--project", str(self.p), *args],
+                capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+
+        cli("init", "--lang", "fr", "--mode", "new")
+        server = {"port": 1234, "pid": 42, "key": "s3cretKEY", "url": "http://127.0.0.1:1234/?key=s3cretKEY"}
+        mj.update_state(self.p, server=server)
+        for command, args in (("init", ("--lang", "fr", "--mode", "new")),
+                              ("set", ("lang=en",)), ("status", ())):
+            with self.subTest(command=command):
+                output = cli(command, *args)
+                self.assertNotIn("s3cretKEY", output)
+                self.assertEqual(json.loads(output)["server"],
+                                 {"port": 1234, "pid": 42, "url": "http://127.0.0.1:1234/"})
+                self.assertEqual(mj.load_state(self.p)["server"], server)
+
 
 if __name__ == "__main__":
     unittest.main()

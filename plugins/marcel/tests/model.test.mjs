@@ -1,0 +1,144 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { CHAPTERS, UNLOCKED_MAX, reduce } from "../room/model.js";
+
+const state = (extra = {}) => ({
+  status: "active", chapter: 1, lang: "fr", mode: "guided", specs_dir: "docs/specs",
+  test_command: null, started_at: "2026-12-22T10:00:00Z", server: null, ...extra,
+});
+let seq = 0;
+const entry = (kind, type, data) => ({ seq: ++seq, ts: "2026-12-22T10:00:00.000Z", kind, type, chapter: 1, data });
+const fact = (type, data) => entry("fact", type, data);
+const narration = (type, data) => entry("narration", type, data);
+const write = (path, agent_id = null) => fact("file_write", { path, tool: "Write", agent_id });
+const command = (tag, extra = {}) =>
+  fact("command", { command: `run ${tag}`, exit_code: 0, ok: true, tag, agent_id: null, counts: null, ...extra });
+const doc = (view, file) => view.docs.find((d) => d.file === file);
+
+test("rail at chapter 2", () => {
+  const view = reduce(state({ chapter: 2 }), []);
+  assert.deepEqual(CHAPTERS, [1, 2, 3, 4, 5, 6]);
+  assert.equal(UNLOCKED_MAX, 2);
+  assert.deepEqual(view.rail.map((r) => r.n), CHAPTERS);
+  assert.deepEqual(view.rail.map((r) => r.state), ["past", "current", "locked", "locked", "locked", "locked"]);
+});
+
+test("latest chapter narration overrides the snapshot chapter", () => {
+  assert.deepEqual(reduce(state(), []).rail.slice(0, 2).map((r) => r.state), ["current", "next"]);
+  const view = reduce(state(), [narration("chapter", { n: 2 }), fact("chapter", { n: 5 })]);
+  assert.equal(view.chapter, 2);
+  assert.equal(view.rail[1].state, "current");
+});
+
+test("agent lifecycle", () => {
+  const view = reduce(state(), [
+    fact("agent_start", { agent_id: "a1", agent_type: "writer" }),
+    fact("agent_start", { agent_id: "a2", agent_type: "reviewer" }),
+    command("other", { agent_id: "a2" }),
+    write("notes.md"),
+    fact("agent_stop", { agent_id: "a1", agent_type: "writer" }),
+    fact("agent_stop", { agent_id: "ghost", agent_type: "writer" }),
+  ]);
+  assert.deepEqual(view.team, [
+    { id: "marcel", role: "marcel", active: true, doing: "notes.md" },
+    { id: "a1", role: "writer", active: false, doing: null },
+    { id: "a2", role: "reviewer", active: true, doing: "run other" },
+  ]);
+});
+
+test("doc needs a fact", () => {
+  const told = narration("doc", { file: "01-prd.md", title: "PRD" });
+  const empty = reduce(state(), []).docs;
+  assert.deepEqual(empty.map((d) => d.file), [
+    "00-overview.md", "01-prd.md", "02-trd.md", "03-user-flows.md",
+    "04-design-brief.md", "05-data-model.md", "06-implementation-plan.md",
+  ]);
+  assert.ok(empty.every((d) => d.state === "pending" && d.title === null));
+  assert.deepEqual(doc(reduce(state(), [told]), "01-prd.md"), { file: "01-prd.md", title: "PRD", state: "writing" });
+  const faked = narration("file_write", { path: "docs/specs/01-prd.md", tool: "Write", agent_id: null });
+  assert.equal(doc(reduce(state(), [told, faked]), "01-prd.md").state, "writing");
+  assert.equal(doc(reduce(state(), [told, write("docs/specs/01-prd.md")]), "01-prd.md").state, "written");
+});
+
+test("a narration never undoes a written document", () => {
+  const view = reduce(state(), [write("docs/specs/02-trd.md"), narration("doc", { file: "02-trd.md", title: "TRD" })]);
+  assert.deepEqual(doc(view, "02-trd.md"), { file: "02-trd.md", title: "TRD", state: "written" });
+});
+
+test("specs_dir is normalised, and only that directory counts", () => {
+  const written = (specs_dir, path) => doc(reduce(state({ specs_dir }), [write(path)]), "01-prd.md").state;
+  assert.equal(written("./docs/specs/", "docs/specs/01-prd.md"), "written");
+  assert.equal(written(".", "01-prd.md"), "written");
+  assert.equal(written("docs/specs", "other/01-prd.md"), "pending");
+  assert.equal(written("docs/specs", "01-prd.md"), "pending");
+});
+
+test("proofs from facts only", () => {
+  const view = reduce(state(), [
+    command("check"),
+    narration("command", { command: "npm test", tag: "test", ok: true }),
+    command("other"),
+  ]);
+  assert.equal(view.proofs.length, 1);
+  assert.equal(view.proofs[0].ok, true);
+  assert.equal(view.proofs[0].kind, "check");
+});
+
+test("proofs are newest first; only test counts become a ratio", () => {
+  const counts = { passed: 9, failed: 3 };
+  const events = [
+    command("check", { counts }),
+    command("test", { counts, ok: false }),
+    command("test"),
+  ];
+  const [bare, tests, check] = reduce(state(), events).proofs;
+  assert.deepEqual(check, { seq: events[0].seq, label: "run check", ok: true, detail: "run check", kind: "check", counts });
+  assert.deepEqual(tests, { seq: events[1].seq, label: "run test", ok: false, detail: "9/12", kind: "test", counts });
+  assert.equal(bare.detail, "run test");
+  assert.equal(bare.counts, null);
+  const [broken] = reduce(state(), [command("test", { counts: {} })]).proofs;
+  assert.deepEqual([broken.counts, broken.detail], [null, "run test"]);
+});
+
+test("rounds keep the last narration per number, and coach keeps the latest", () => {
+  const view = reduce(state(), [
+    narration("round", { n: 2, title: "second", summary: ["b"] }),
+    narration("round", { n: 1, title: "draft", summary: [] }),
+    narration("coach", { text: "one" }),
+    narration("round", { n: 1, title: "first", summary: ["a"] }),
+    narration("coach", { text: "two" }),
+  ]);
+  assert.deepEqual(view.rounds, [
+    { n: 1, title: "first", summary: ["a"] },
+    { n: 2, title: "second", summary: ["b"] },
+  ]);
+  assert.equal(view.coach, "two");
+});
+
+test("decision cleared", () => {
+  const ask = narration("decision", { question: "Which one?" });
+  assert.equal(reduce(state(), [ask]).decision, "Which one?");
+  assert.equal(reduce(state(), [ask, narration("round", { n: 1, title: "t", summary: [] })]).decision, null);
+  assert.equal(reduce(state(), [ask, narration("chapter", { n: 2 })]).decision, null);
+});
+
+test("stopped", () => {
+  assert.equal(reduce(state(), []).stopped, false);
+  assert.equal(reduce(state(), [narration("stop", { reason: "specs done" })]).stopped, true);
+  const view = reduce(state({ status: "stopped_after_specs" }), []);
+  assert.equal(view.stopped, true);
+  assert.equal(view.team[0].active, false);
+});
+
+test("unknown or malformed entries are ignored, and inputs are left untouched", () => {
+  const junk = [
+    null, 3, "x", {}, { kind: "fact" }, fact("command", null), fact("mystery", {}),
+    fact("agent_start", {}), fact("file_write", { path: 4 }), narration("chapter", { n: "2" }),
+    narration("round", { title: "no number" }), narration("doc", { file: "secret.md" }),
+    narration("coach", { text: 1 }), narration("decision", []), entry("rumour", "stop", {}),
+  ];
+  const input = state();
+  const copy = structuredClone([input, junk]);
+  assert.deepEqual(reduce(input, junk), reduce(state(), []));
+  assert.deepEqual([input, junk], copy);
+});

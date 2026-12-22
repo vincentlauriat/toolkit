@@ -1,0 +1,126 @@
+// View model of the control room: a pure function of the snapshot state and the journal entries.
+// Truth rule: facts come from hooks, narrations from Marcel. A narration never makes a document
+// written and never creates a proof.
+
+export const CHAPTERS = [1, 2, 3, 4, 5, 6];
+export const UNLOCKED_MAX = 2; // part 1
+
+const SPEC_FILES = [
+  "00-overview.md", "01-prd.md", "02-trd.md", "03-user-flows.md",
+  "04-design-brief.md", "05-data-model.md", "06-implementation-plan.md",
+];
+
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const text = (value) => (typeof value === "string" ? value : null);
+
+function railState(n, chapter) {
+  if (n < chapter) return "past";
+  if (n === chapter) return "current";
+  return n <= UNLOCKED_MAX ? "next" : "locked";
+}
+
+function proof(seq, data) {
+  const { passed, failed } = isObject(data.counts) ? data.counts : {};
+  const counts = Number.isInteger(passed) && Number.isInteger(failed) ? { passed, failed } : null;
+  // the counts of a check are not test counts: show its command
+  const ratio = data.tag === "test" && counts
+    ? `${passed}/${passed + failed}`
+    : null;
+  return {
+    seq, label: data.command, ok: data.ok === true, detail: ratio ?? data.command,
+    kind: data.tag, counts,
+  };
+}
+
+export function reduce(state, events) {
+  const status = state.status;
+  let chapter = state.chapter;
+  let coach = null;
+  let decision = null;
+  let stopped = status === "stopped_after_specs";
+  const agents = new Map(); // agent_id -> {role, active}
+  const doing = new Map(); // agent_id (null is Marcel) -> last command or written path
+  const rounds = new Map(); // n -> round
+  const proofs = [];
+  const docs = SPEC_FILES.map((file) => ({ file, title: null, state: "pending" }));
+  const specsDir = String(state.specs_dir ?? "").replace(/^(\.\/)+/, "").replace(/\/+$/, "");
+  const prefix = specsDir && specsDir !== "." ? `${specsDir}/` : "";
+
+  const facts = {
+    agent_start({ agent_id, agent_type }) {
+      if (text(agent_id)) agents.set(agent_id, { role: text(agent_type) ?? "agent", active: true });
+    },
+    agent_stop({ agent_id }) {
+      const agent = agents.get(agent_id);
+      if (agent) agent.active = false;
+    },
+    command(data, seq) {
+      if (!text(data.command)) return;
+      doing.set(data.agent_id ?? null, data.command);
+      if (data.tag === "check" || data.tag === "test") proofs.push(proof(seq, data));
+    },
+    file_write({ path, agent_id }) {
+      if (!text(path)) return;
+      doing.set(agent_id ?? null, path);
+      const written = docs.find((doc) => prefix + doc.file === path);
+      if (written) written.state = "written";
+    },
+  };
+
+  const narrations = {
+    chapter({ n }) {
+      if (!Number.isInteger(n)) return;
+      chapter = n;
+      decision = null;
+    },
+    round({ n, title, summary }) {
+      if (!Number.isInteger(n)) return;
+      const lines = Array.isArray(summary) ? summary.filter(text) : [];
+      rounds.set(n, { n, title: text(title) ?? "", summary: lines });
+      decision = null;
+    },
+    doc({ file, title }) {
+      const told = docs.find((doc) => doc.file === file);
+      if (!told) return;
+      told.title = text(title) ?? told.title;
+      if (told.state === "pending") told.state = "writing";
+    },
+    coach(data) {
+      coach = text(data.text) ?? coach;
+    },
+    decision({ question }) {
+      decision = text(question) ?? decision;
+    },
+    stop() {
+      stopped = true;
+    },
+  };
+
+  const handlers = { fact: facts, narration: narrations };
+  for (const event of events) {
+    if (!isObject(event) || !isObject(event.data)) continue;
+    if (!Object.hasOwn(handlers, event.kind)) continue;
+    const byType = handlers[event.kind];
+    if (Object.hasOwn(byType, event.type)) byType[event.type](event.data, event.seq);
+  }
+
+  const member = (id, key, role, active) =>
+    ({ id, role, active, doing: active ? doing.get(key) ?? null : null });
+
+  return {
+    chapter,
+    lang: state.lang,
+    status,
+    rail: CHAPTERS.map((n) => ({ n, state: railState(n, chapter) })),
+    team: [
+      member("marcel", null, "marcel", status === "active"),
+      ...[...agents].map(([id, { role, active }]) => member(id, id, role, active)),
+    ],
+    rounds: [...rounds.values()].sort((a, b) => a.n - b.n),
+    docs,
+    proofs: proofs.reverse(),
+    coach,
+    decision,
+    stopped,
+  };
+}

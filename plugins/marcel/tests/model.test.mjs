@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CHAPTERS, UNLOCKED_MAX, reduce } from "../room/model.js";
+import { STRINGS, t } from "../room/i18n.js";
 
 const state = (extra = {}) => ({
   status: "active", chapter: 1, lang: "fr", mode: "guided", specs_dir: "docs/specs",
@@ -202,4 +203,27 @@ test("an agent that starts again has nothing in hand yet", () => {
   const start = () => fact("agent_start", { agent_id: "a1", agent_type: "writer" });
   const view = reduce(state(), [start(), command("other", { agent_id: "a1" }), start()]);
   assert.equal(view.team[1].doing, null);
+});
+
+test("i18n complete", () => {
+  const keys = Object.keys(STRINGS.en);
+  assert.ok(keys.length > 0);
+  for (const lang of ["fr", "en", "pt-BR", "pt-PT"]) {
+    assert.ok(STRINGS[lang], lang);
+    for (const key of keys) {
+      const value = STRINGS[lang][key];
+      assert.ok(typeof value === "string" && value.trim() !== "", `${lang}.${key}`);
+    }
+    for (const [key, value] of Object.entries(STRINGS[lang])) {
+      assert.ok(!/bmad/i.test(value), `${lang}.${key} names a framework`);
+    }
+  }
+});
+
+test("t falls back to english and fills variables", () => {
+  const key = Object.keys(STRINGS.en)[0];
+  assert.equal(t("xx", key), STRINGS.en[key]);
+  assert.equal(t("", key), STRINGS.en[key]);
+  assert.equal(t("fr", "no.such.key"), "no.such.key");
+  assert.equal(t("fr", "round.n", { n: 3 }), STRINGS.fr["round.n"].replace("{n}", "3"));
 });

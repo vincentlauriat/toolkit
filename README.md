@@ -51,23 +51,23 @@ Frame an app — a new idea (greenfield) or an existing codebase (brownfield) �
 
 Produces `00-overview.md` (project presentation and document map, written last), `01-prd.md`, `02-trd.md`, `03-user-flows.md`, `04-design-brief.md`, `05-data-model.md` and `06-implementation-plan.md`. Unknown answers become flagged assumptions collected in the PRD's open questions; a traceability table links every priority feature to its screens, entities and tasks, and is checked before the skill reports done by a shipped script (`check.py`, with a self-test that proves it catches failures).
 
-No terminal? Marcel can also be installed from Cowork in Claude Desktop, then used from the claude.ai chat or the iPhone app: see *Which device?* in the guide.
+No terminal? Marcel can also be installed from Cowork in Claude Desktop, then used from the claude.ai chat or the iPhone app (with no control room there): see *Which device?* in the guide.
 
 **User guide**: https://vincentlauriat.github.io/toolkit/marcel/ — what to prepare, a walkthrough of a session (new idea and existing codebase), how to read the result, building from the specs and keeping them up to date.
 
-**Requires** `python3` for the control room and the checker. Optional: `mmdc` ([mermaid-cli](https://github.com/mermaid-js/mermaid-cli)) to render the Mermaid diagrams; without it they are only checked statically.
+**Python 3** is needed for the checker and the control room; without it Marcel still interviews and writes the documents. Optional: `mmdc` ([mermaid-cli](https://github.com/mermaid-js/mermaid-cli)) to render the Mermaid diagrams; without it they are only checked statically.
 
 #### The control room
 
-From the first interview question, Marcel opens a local web page that follows the run live: interview rounds, documents as they are written, agents at work, commands, and the results of checks and tests. It speaks the same four languages as Marcel. The chapters after the specs are shown as upcoming: Marcel still stops after the specs.
+From the first interview question, Marcel opens a local web page that follows the run live: interview rounds, documents as they are written, agents at work, commands, and the checker's results. It speaks the same four languages as Marcel. The chapters after the specs are shown as upcoming: Marcel still stops after the specs.
 
-- **Fact or narration**: agents, commands, written files and check results are recorded by the plugin's hooks, while what Marcel tells you is shown as narration, visibly apart.
-- **Requirements**: Python 3 only. Nothing to install, and no Node at runtime.
-- **Privacy**: the server listens on `127.0.0.1` only and rejects requests without the run's random key; the control room sends nothing off your machine. Its journal stays in `.marcel/` in your project (added to `.gitignore` in a Git repository), with secret-looking values masked in commands.
+- **Fact or narration**: agents, commands, written files and the checker's results are recorded by the plugin's hooks, while what Marcel tells you is shown as narration, visibly apart.
+- **Requirements**: Claude Code on your computer (terminal, or a local session of the Desktop app's Code tab) and Python 3. Nothing else to install, and no Node at runtime. The claude.ai chat and the iPhone app have no control room.
+- **Privacy**: the server listens on `127.0.0.1` only and rejects requests without the run's random key, apart from a bare `/health` probe that only answers `ok`; the control room sends nothing off your machine. Its journal stays in `.marcel/` in your project (added to `.gitignore` if the folder you opened Claude in has a `.git` or a `.gitignore`), with secret-looking values masked in commands.
 - **Stopping it**: the closing report gives the stop command with the paths filled in (you can also ask Marcel to stop it). It has this form, and the server also stops by itself after 4 hours with no page open:
 
   ```shell
   python3 "<plugin-dir>/runtime/marcel_server.py" stop --project "<project>"
   ```
 
-- **Optional**: if `python3` is missing or the page cannot start, Marcel says so in one line and the interview carries on.
+- **Optional**: Marcel works without it. If `python3` is missing or the page cannot start, he says so in one line and the interview carries on.

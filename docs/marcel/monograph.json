@@ -168,9 +168,9 @@
         {
           "type": "p",
           "t": {
-            "en": "Requires <code>python3</code> for the control room and the final check, nothing else to install. Optional: <code>mmdc</code> (mermaid-cli) to render the diagrams.",
-            "fr": "Nécessite <code>python3</code> pour la salle de contrôle et le contrôle final, rien d'autre à installer. En option : <code>mmdc</code> (mermaid-cli) pour dessiner les diagrammes.",
-            "zh": "控制室與最後的檢查需要 <code>python3</code>，無需安裝其他東西。選用：<code>mmdc</code>（mermaid-cli）以繪製圖表。"
+            "en": "<code>python3</code> is needed for the checker and the control room; without it Marcel still interviews and writes the documents. Optional: <code>mmdc</code> (mermaid-cli) to render the diagrams.",
+            "fr": "<code>python3</code> est nécessaire pour le contrôle final et la salle de contrôle ; sans lui, Marcel mène quand même l'entretien et rédige les documents. En option : <code>mmdc</code> (mermaid-cli) pour dessiner les diagrammes.",
+            "zh": "檢查程式與控制室需要 <code>python3</code>；沒有它，Marcel 仍會進行訪談並撰寫文件。選用：<code>mmdc</code>（mermaid-cli）以繪製圖表。"
           }
         }
       ]
@@ -237,9 +237,9 @@
               },
               "p": [
                 {
-                  "en": "Nothing to install on the phone: once Marcel is installed from a computer, it is on your account. Good for the interview and a first draft; questions may come as plain text, with no folder and no final check.",
-                  "fr": "Rien à installer sur le téléphone : une fois Marcel installé depuis un ordinateur, il est sur votre compte. Bien pour l'entretien et un premier jet ; les questions peuvent arriver en texte libre, sans dossier ni contrôle final.",
-                  "zh": "手機上不必安裝：從電腦安裝 Marcel 後，它就在你的帳號裡。適合訪談與初稿；問題可能以純文字出現，沒有資料夾，也沒有最後的檢查。"
+                  "en": "Nothing to install on the phone: once Marcel is installed from a computer, it is on your account. Good for the interview and a first draft; questions may come as plain text, with no folder, no control room and no final check.",
+                  "fr": "Rien à installer sur le téléphone : une fois Marcel installé depuis un ordinateur, il est sur votre compte. Bien pour l'entretien et un premier jet ; les questions peuvent arriver en texte libre, sans dossier, ni salle de contrôle, ni contrôle final.",
+                  "zh": "手機上不必安裝：從電腦安裝 Marcel 後，它就在你的帳號裡。適合訪談與初稿；問題可能以純文字出現，沒有資料夾、控制室，也沒有最後的檢查。"
                 },
                 {
                   "en": "With Dispatch (Pro, Max or Ultra plans), you drive from the phone a Cowork task that runs on your computer, which must stay on with Claude Desktop open.",
@@ -414,9 +414,9 @@
                 "zh": "你會看到什麼"
               },
               "p": {
-                "en": "The interview rounds, the documents as they are written, the agents at work, the commands run and the results of checks and tests. In French, English, Brazilian or European Portuguese. The later chapters appear as upcoming: Marcel still stops after the specs.",
-                "fr": "Les tours de l'entretien, les documents à mesure qu'ils s'écrivent, les agents au travail, les commandes lancées et les résultats des contrôles et des tests. En français, anglais, portugais du Brésil ou du Portugal. Les chapitres suivants apparaissent comme à venir : Marcel s'arrête toujours après les specs.",
-                "zh": "訪談的各輪、逐步寫成的文件、正在工作的代理、執行過的指令，以及檢查與測試的結果。提供法語、英語、巴西與歐洲葡萄牙語。後續章節顯示為即將推出：Marcel 目前仍在完成規格後停止。"
+                "en": "The interview rounds, the documents as they are written, the agents at work, the commands run and the checker's results. In French, English, Brazilian or European Portuguese. The later chapters appear as upcoming: Marcel still stops after the specs. It needs Claude Code on your computer (terminal, or a local Desktop session): there is none in the claude.ai chat or on the iPhone.",
+                "fr": "Les tours de l'entretien, les documents à mesure qu'ils s'écrivent, les agents au travail, les commandes lancées et les résultats du contrôle. En français, anglais, portugais du Brésil ou du Portugal. Les chapitres suivants apparaissent comme à venir : Marcel s'arrête toujours après les specs. Il faut Claude Code sur votre ordinateur (terminal, ou session locale de l'application Desktop) : elle n'existe ni dans le chat claude.ai ni sur iPhone.",
+                "zh": "訪談的各輪、逐步寫成的文件、正在工作的代理、執行過的指令，以及檢查程式的結果。提供法語、英語、巴西與歐洲葡萄牙語。後續章節顯示為即將推出：Marcel 目前仍在完成規格後停止。需要在你的電腦上使用 Claude Code（終端機或 Desktop 的本機工作階段）：claude.ai 聊天與 iPhone 上沒有控制室。"
               }
             },
             {
@@ -426,9 +426,9 @@
                 "zh": "事實與敘述"
               },
               "p": {
-                "en": "Agents, commands, written files and check results are recorded by the plugin itself; what Marcel tells you is shown as narration, visibly apart.",
-                "fr": "Agents, commandes, fichiers écrits et résultats des contrôles sont enregistrés par le plugin lui-même ; ce que Marcel raconte est affiché comme un récit, visiblement à part.",
-                "zh": "代理、指令、寫入的檔案與檢查結果由外掛本身記錄；Marcel 所說的內容則以敘述呈現，明顯區分。"
+                "en": "Agents, commands, written files and the checker's results are recorded by the plugin itself; what Marcel tells you is shown as narration, visibly apart.",
+                "fr": "Agents, commandes, fichiers écrits et résultats du contrôle sont enregistrés par le plugin lui-même ; ce que Marcel raconte est affiché comme un récit, visiblement à part.",
+                "zh": "代理、指令、寫入的檔案與檢查程式的結果由外掛本身記錄；Marcel 所說的內容則以敘述呈現，明顯區分。"
               }
             },
             {
@@ -438,9 +438,9 @@
                 "zh": "隱私"
               },
               "p": {
-                "en": "The page is served on <code>127.0.0.1</code> only and needs a random key: it sends nothing off your machine. Its journal stays in <code>.marcel/</code> in your project, with secret-looking values masked in commands.",
-                "fr": "La page n'est servie que sur <code>127.0.0.1</code> et demande une clé aléatoire : elle n'envoie rien hors de votre machine. Son journal reste dans <code>.marcel/</code>, dans votre projet, les valeurs ressemblant à des secrets étant masquées dans les commandes.",
-                "zh": "頁面僅在 <code>127.0.0.1</code> 提供，並需要隨機金鑰：它不會把任何資料傳出你的電腦。其日誌保存在專案的 <code>.marcel/</code> 中，指令裡看似機密的值會被遮蔽。"
+                "en": "The page is served on <code>127.0.0.1</code> only and needs a random key (only a bare <code>/health</code> probe answers without it): it sends nothing off your machine. Its journal stays in <code>.marcel/</code> in your project, with secret-looking values masked in commands.",
+                "fr": "La page n'est servie que sur <code>127.0.0.1</code> et demande une clé aléatoire (seule une sonde <code>/health</code>, sans contenu, répond sans elle) : elle n'envoie rien hors de votre machine. Son journal reste dans <code>.marcel/</code>, dans votre projet, les valeurs ressemblant à des secrets étant masquées dans les commandes.",
+                "zh": "頁面僅在 <code>127.0.0.1</code> 提供，並需要隨機金鑰（僅單純的 <code>/health</code> 探測無需金鑰）：它不會把任何資料傳出你的電腦。其日誌保存在專案的 <code>.marcel/</code> 中，指令裡看似機密的值會被遮蔽。"
               }
             },
             {
@@ -768,9 +768,9 @@
                 "zh": "會動到我的程式碼嗎？"
               },
               "p": {
-                "en": "No. It writes the specs in <code>docs/specs/</code>, plus one line in tracking files such as CHANGES.md or TODOS.md if your project keeps them. The control room keeps its journal in <code>.marcel/</code> and, in a Git project, adds that folder to <code>.gitignore</code>.",
-                "fr": "Non. Elle écrit les specs dans <code>docs/specs/</code>, plus une ligne dans les fichiers de suivi comme CHANGES.md ou TODOS.md si votre projet en a. La salle de contrôle tient son journal dans <code>.marcel/</code> et, dans un projet Git, ajoute ce dossier au <code>.gitignore</code>.",
-                "zh": "不會。它只在 <code>docs/specs/</code> 寫入規格，若專案有 CHANGES.md 或 TODOS.md 等追蹤檔，會各加一行。控制室的日誌保存在 <code>.marcel/</code>；在 Git 專案中，該資料夾會加入 <code>.gitignore</code>。"
+                "en": "No. It writes the specs in <code>docs/specs/</code>, plus one line in tracking files such as CHANGES.md or TODOS.md if your project keeps them. The control room keeps its journal in <code>.marcel/</code> and adds that folder to <code>.gitignore</code> if the folder you opened Claude in has a <code>.git</code> or a <code>.gitignore</code>.",
+                "fr": "Non. Elle écrit les specs dans <code>docs/specs/</code>, plus une ligne dans les fichiers de suivi comme CHANGES.md ou TODOS.md si votre projet en a. La salle de contrôle tient son journal dans <code>.marcel/</code> et ajoute ce dossier au <code>.gitignore</code> si le dossier où vous avez ouvert Claude contient un <code>.git</code> ou un <code>.gitignore</code>.",
+                "zh": "不會。它只在 <code>docs/specs/</code> 寫入規格，若專案有 CHANGES.md 或 TODOS.md 等追蹤檔，會各加一行。控制室的日誌保存在 <code>.marcel/</code>；若你開啟 Claude 的資料夾中有 <code>.git</code> 或 <code>.gitignore</code>，該資料夾會加入 <code>.gitignore</code>。"
               }
             },
             {

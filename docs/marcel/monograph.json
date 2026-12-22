@@ -433,6 +433,18 @@
             },
             {
               "h": {
+                "en": "Asked once",
+                "fr": "Une seule autorisation",
+                "zh": "只詢問一次"
+              },
+              "p": {
+                "en": "Claude Code asks once per project to let Marcel update its control room; Marcel tells you just before. Choose the option that says not to ask again, and it never asks again in that project.",
+                "fr": "Claude Code demande une seule fois par projet l'autorisation de laisser Marcel mettre à jour sa salle de contrôle ; Marcel vous prévient juste avant. Choisissez l'option qui dit de ne plus demander : il ne demandera plus dans ce projet.",
+                "zh": "Claude Code 在每個專案中只會詢問一次，是否允許 Marcel 更新控制室；Marcel 會事先告訴你。選擇「不再詢問」的選項，之後在這個專案中就不會再問。"
+              }
+            },
+            {
+              "h": {
                 "en": "Privacy",
                 "fr": "Confidentialité",
                 "zh": "隱私"

@@ -81,7 +81,7 @@ Markers go in description, status or task cells — **never in a name cell** (fe
 
 ## Control room
 
-A local web page that shows the run as it happens. You only *narrate* what you tell the user; agents, written files and check results are recorded by the plugin itself. It is optional and best-effort: if `python3` is missing or any call below fails, say so in one line, skip every control room call for the rest of the run and carry on. The interview never waits for it.
+A local web page that shows the run as it happens. You only *narrate* what you tell the user; agents, written files and check results are recorded by the plugin itself. It is optional and best-effort: if `python3` is missing or two calls in a row fail, say so in one line, skip every control room call for the rest of the run and carry on. The interview never waits for it.
 
 **The `room` tool.** Every call below goes through the plugin's `room` tool (`mcp__plugin_marcel_room__room`): one call per line, with exactly the `action` and the `args` list shown, one item per argument. If the tool is listed but not loaded yet (a deferred tool), load it first with ToolSearch: `select:mcp__plugin_marcel_room__room`. `<project>` is the absolute path of the folder the session was opened in (not a subfolder).
 
@@ -93,7 +93,7 @@ A local web page that shows the run as it happens. You only *narrate* what you t
 | `server` | `python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_server.py` |
 | `check` | `python3 -I "${CLAUDE_SKILL_DIR}"/check.py` |
 
-**Asking once.** Claude Code lets the first calls through, then asks the user once to allow the `room` tool. Just before the first `room` call made after the user's first answer, tell them once, in one plain sentence in their language: « Claude Code va vous demander une fois d’autoriser Marcel à mettre à jour sa salle de contrôle : choisissez l’option qui dit de ne plus demander, et il ne demandera plus dans ce projet. » Never repeat it; skip it when you use the Bash commands.
+**Asking once.** Claude Code may ask the user once to allow the `room` tool. Just before the first `room` call of the run (before `init`), tell them once, in one plain sentence in their language: « Claude Code peut vous demander une fois d’autoriser Marcel à mettre à jour sa salle de contrôle : choisissez l’option qui dit de ne plus demander, et il ne demandera plus dans ce projet. » Never repeat it; skip it when you use the Bash commands.
 
 **Start**, in every mode, once Step 0 has picked it and before the first interview question (in Portuguese with no variant signal, ask the variant first). Make all four calls, in this order:
 
@@ -261,7 +261,7 @@ Run the shipped checker — do not rewrite it, do not use grep — with the `roo
 {"action": "check", "args": ["<output-folder>", "--self-test"]}
 ```
 
-Make them two separate calls, and both again after any fix; then do the *Control room* **End** steps. An error result that starts with `Exit code 1` and lists problems is the checker's verdict: fix the documents. The checker is never optional: without the `room` tool, or when a call returns no checker output, run the same with Bash (*Control room* gives the command).
+Make them two separate calls, and both again after any fix; then do the *Control room* **End** steps. An error result that starts with `Exit code 1` and lists problems is the checker's verdict: fix the documents. The checker is never optional: without the `room` tool, or when a call returns no checker output (an error such as `timed out` or `could not run`, or a denied call), run the same with Bash (*Control room* gives the command).
 
 The checker verifies:
 - the 7 files exist and are non-empty;

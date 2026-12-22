@@ -438,9 +438,9 @@
                 "zh": "只詢問一次"
               },
               "p": {
-                "en": "Claude Code asks once per project to let Marcel update its control room; Marcel tells you just before. Choose the option that says not to ask again, and it never asks again in that project.",
-                "fr": "Claude Code demande une seule fois par projet l'autorisation de laisser Marcel mettre à jour sa salle de contrôle ; Marcel vous prévient juste avant. Choisissez l'option qui dit de ne plus demander : il ne demandera plus dans ce projet.",
-                "zh": "Claude Code 在每個專案中只會詢問一次，是否允許 Marcel 更新控制室；Marcel 會事先告訴你。選擇「不再詢問」的選項，之後在這個專案中就不會再問。"
+                "en": "Claude Code asks once per project to let Marcel update its control room; Marcel tells you just before. Choose the option that says not to ask again, and it never asks again in that project. The small tool behind it starts with each Claude Code session only when a usable Python 3 is there, and stays idle until Marcel calls it.",
+                "fr": "Claude Code demande une seule fois par projet l'autorisation de laisser Marcel mettre à jour sa salle de contrôle ; Marcel vous prévient juste avant. Choisissez l'option qui dit de ne plus demander : il ne demandera plus dans ce projet. Le petit outil qui s'en charge démarre avec chaque session Claude Code seulement si un Python 3 utilisable est présent, et reste inactif jusqu'à ce que Marcel l'appelle.",
+                "zh": "Claude Code 在每個專案中只會詢問一次，是否允許 Marcel 更新控制室；Marcel 會事先告訴你。選擇「不再詢問」的選項，之後在這個專案中就不會再問。負責此事的小工具只在有可用的 Python 3 時隨每個 Claude Code 工作階段啟動，並在 Marcel 呼叫之前保持閒置。"
               }
             },
             {

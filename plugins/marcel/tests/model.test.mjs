@@ -3,6 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CHAPTERS, UNLOCKED_MAX, reduce } from "../room/model.js";
 import { STRINGS, t } from "../room/i18n.js";
+import { oneLine, shortCommand } from "../room/format.js";
+import { readFileSync } from "node:fs";
 
 const state = (extra = {}) => ({
   status: "active", chapter: 1, lang: "fr", mode: "guided", specs_dir: "docs/specs",
@@ -213,14 +215,56 @@ test("i18n complete", () => {
   assert.ok(keys.length > 0);
   for (const lang of ["fr", "en", "pt-BR", "pt-PT"]) {
     assert.ok(STRINGS[lang], lang);
+    // both directions: no key missing, no key only in one language
+    assert.deepEqual(Object.keys(STRINGS[lang]).sort(), [...keys].sort(), lang);
     for (const key of keys) {
       const value = STRINGS[lang][key];
       assert.ok(typeof value === "string" && value.trim() !== "", `${lang}.${key}`);
     }
-    for (const [key, value] of Object.entries(STRINGS[lang])) {
-      assert.ok(!/bmad/i.test(value), `${lang}.${key} names a framework`);
-    }
   }
+});
+
+test("no framework is named in the room", () => {
+  for (const file of ["index.html", "room.css", "room.js", "i18n.js", "model.js", "format.js"]) {
+    const source = readFileSync(new URL(`../room/${file}`, import.meta.url), "utf8");
+    assert.ok(!/bmad/i.test(source), file);
+  }
+});
+
+test("french punctuation takes a non-breaking space", () => {
+  for (const [key, value] of Object.entries(STRINGS.fr)) {
+    assert.ok(!/ [:;?!»]/.test(value) && !/« /.test(value), `fr.${key}: ${value}`);
+    assert.ok(!/[^\s\u00a0\u202f][:;?!»]/.test(value.replace(/…/g, "")), `fr.${key} lacks a space: ${value}`);
+  }
+});
+
+test("shortCommand keeps file names of long paths", () => {
+  assert.equal(shortCommand("python3 -I /Users/demo/.claude/plugins/cache/marcel/skills/marcel/check.py docs/specs"),
+    "python3 -I …/check.py docs/specs");
+  assert.equal(shortCommand("docs/specs/01-prd.md"), "docs/specs/01-prd.md");
+  assert.equal(shortCommand("ls -la docs"), "ls -la docs");
+  assert.equal(shortCommand('cat "/a/very/long/path/to/some/where/file.txt"'), 'cat "…/file.txt"');
+  assert.equal(shortCommand(null), "null");
+});
+
+test("shortCommand is linear on long runs of slashes", () => {
+  for (const input of ["/".repeat(5000), `x${"/".repeat(5000)}`, `${"a/".repeat(5000)}`, `${"/".repeat(5000)} end`, "a".repeat(100000), `${"a ".repeat(50000)}`]) {
+    const start = performance.now();
+    shortCommand(input);
+    assert.ok(performance.now() - start < 50, `${input.length} chars took too long`);
+  }
+});
+
+test("oneLine flattens and cuts", () => {
+  assert.equal(oneLine("a\n  b"), "a b");
+  assert.equal(oneLine("abcdef", 4), "abc…");
+});
+
+test("specsWrittenSeq is the last write of a spec file", () => {
+  assert.equal(reduce(state(), []).specsWrittenSeq, null);
+  const first = write("docs/specs/01-prd.md");
+  const other = write("notes.md");
+  assert.equal(reduce(state(), [first, other]).specsWrittenSeq, first.seq);
 });
 
 test("t falls back to english and fills variables", () => {

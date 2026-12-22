@@ -4,6 +4,7 @@
 // Journal data only ever reaches the DOM through textContent.
 import { reduce, UNLOCKED_MAX } from "./model.js";
 import { STRINGS, resolveLang, t } from "./i18n.js";
+import { oneLine, shortCommand } from "./format.js";
 
 const RETRY_MS = 2000;
 const REFETCH_MS = 150;
@@ -90,16 +91,6 @@ function trNodes(key, nodes) {
   const names = Object.keys(nodes);
   const text = tr(key, Object.fromEntries(names.map((name) => [name, `${marker}${name}${marker}`])));
   return text.split(marker).map((part, i) => (i % 2 ? nodes[part] ?? part : part)).filter((part) => part !== "");
-}
-
-/** A command as it reads best on screen: long paths keep their file name. The full text stays in the title. */
-function shortCommand(command) {
-  return String(command).replace(/(?:[^\s"']*\/)+([^\s"'/]+)/g, (path, name) => (path.length > 24 ? `…/${name}` : path));
-}
-
-function oneLine(text, max = 90) {
-  const line = String(text).replace(/\s+/g, " ").trim();
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
 function clock(seq) {
@@ -201,6 +192,14 @@ function latestCheck() {
   return view.proofs.find((p) => p.kind === "check" && !isSelfTest(p)) ?? null;
 }
 
+/** What the last check says about the documents as they are now. */
+function checkWording(check) {
+  if (!check) return "stopped.unverified";
+  // a check run before the last write did not see the current text
+  if (view.specsWrittenSeq !== null && check.seq < view.specsWrittenSeq) return "stopped.stale";
+  return check.ok ? "stopped.verified" : "stopped.failed";
+}
+
 function stoppedPanel(specsDir) {
   const written = view.docs.filter((d) => d.state === "written").length;
   const check = latestCheck();
@@ -208,8 +207,7 @@ function stoppedPanel(specsDir) {
     h("span", { class: "stopped-icon", "aria-hidden": "true" }, h("i"), h("i")),
     h("div", {},
       h("h3", {}, tr("stopped")),
-      h("p", {}, tr("stopped.produced", { n: written }), " ",
-        tr(!check ? "stopped.unverified" : check.ok ? "stopped.verified" : "stopped.failed")),
+      h("p", {}, tr("stopped.produced", { n: written }), " ", tr(checkWording(check))),
       // the folder is drawn as a fact: it is where the files were really written
       written ? h("p", {}, ...trNodes("stopped.where", { dir: h("code", { class: "fact" }, `${specsDir}/`) })) : null,
       h("p", { class: "stopped-next" }, tr("stopped.next"))));
@@ -335,7 +333,6 @@ function renderCoach() {
 }
 
 function render() {
-  if (!snapshotState && !events.size && !view) return;
   view = reduce(snapshotState, [...events.values()].sort((a, b) => a.seq - b.seq));
   const nextLang = resolveLang(view.lang);
   if (nextLang !== lang) {
@@ -374,7 +371,16 @@ async function fetchSnapshot() {
   if (!response.ok) throw new Error(`snapshot ${response.status}`);
   const snapshot = await response.json();
   snapshotState = snapshot.state ?? null;
+  // the snapshot is the journal as it is now: it replaces what we held, so a journal that was
+  // started over (seq back to 1) is not hidden behind old entries
+  const streamed = [...events.values()];
+  const before = lastSeq;
+  events.clear();
+  lastSeq = 0;
   for (const entry of Array.isArray(snapshot.events) ? snapshot.events : []) add(entry);
+  const top = lastSeq;
+  for (const entry of streamed) if (entry.seq > top) add(entry);
+  return lastSeq < before; // the journal went backwards
 }
 
 // the stream carries journal entries only: a chapter change or a stop also changes state.json
@@ -382,8 +388,10 @@ function scheduleRefetch(delay = REFETCH_MS) {
   clearTimeout(refetchTimer);
   refetchTimer = setTimeout(async () => {
     try {
-      await fetchSnapshot();
+      const restarted = await fetchSnapshot();
       render();
+      // the open stream would only send seqs above the old ones: follow the new journal instead
+      if (restarted) openStream();
     } catch {
       scheduleRefetch(RETRY_MS); // the connection pill is the stream's to tell
     }

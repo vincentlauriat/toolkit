@@ -143,5 +143,7 @@ export function reduce(snapshotState, events) {
     coach,
     decision,
     stopped: status === "stopped_after_specs" || stopSeq > resumeSeq,
+    // seq of the last file_write of a spec file: a check older than it did not see the current text
+    specsWrittenSeq: docs.reduce((last, doc) => (doc.writtenSeq > (last ?? -Infinity) ? doc.writtenSeq : last), null),
   };
 }

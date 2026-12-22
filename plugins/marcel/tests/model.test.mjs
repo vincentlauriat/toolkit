@@ -1,7 +1,7 @@
 // Run with `node --test`. Needs Node >= 22.7: model.js is loaded as ESM without a package.json.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CHAPTERS, UNLOCKED_MAX, reduce } from "../room/model.js";
+import { CHAPTERS, UNLOCKED_MAX, mergeSnapshot, reduce } from "../room/model.js";
 import { STRINGS, t } from "../room/i18n.js";
 import { oneLine, shortCommand } from "../room/format.js";
 import { readFileSync } from "node:fs";
@@ -273,4 +273,27 @@ test("t falls back to english and fills variables", () => {
   assert.equal(t("", key), STRINGS.en[key]);
   assert.equal(t("fr", "no.such.key"), "no.such.key");
   assert.equal(t("fr", "round.n", { n: 3 }), STRINGS.fr["round.n"].replace("{n}", "3"));
+});
+
+test("a snapshot refetch keeps what was streamed during the fetch", () => {
+  const e = (seq, tag) => ({ seq, tag });
+  const held = [e(1, "a"), e(2, "b"), e(3, "c"), e(4, "streamed")]; // 4 arrived while fetching
+  const { events, restarted, lastSeq } = mergeSnapshot(held, [e(1, "a"), e(2, "b"), e(3, "c")], 3);
+  assert.equal(restarted, false);
+  assert.equal(lastSeq, 4);
+  assert.deepEqual(events.map((x) => x.tag), ["a", "b", "c", "streamed"]);
+  // the snapshot wins for the seqs it holds
+  const fresher = mergeSnapshot([e(1, "old")], [e(1, "new"), e(2, "x")], 1);
+  assert.deepEqual(fresher.events.map((x) => x.tag), ["new", "x"]);
+});
+
+test("a restarted journal yields exactly the snapshot", () => {
+  const held = [1, 2, 3, 4, 5, 6].map((seq) => ({ seq, tag: `old${seq}` }));
+  const snapshot = [{ seq: 1, tag: "new1" }, { seq: 2, tag: "new2" }];
+  const { events, restarted, lastSeq } = mergeSnapshot(held, snapshot, 6);
+  assert.equal(restarted, true);
+  assert.equal(lastSeq, 2);
+  assert.deepEqual(events.map((x) => x.tag), ["new1", "new2"]);
+  // an empty restarted journal too, and malformed entries are dropped
+  assert.deepEqual(mergeSnapshot(held, [null, { seq: "x" }], 6), { events: [], restarted: true, lastSeq: 0 });
 });

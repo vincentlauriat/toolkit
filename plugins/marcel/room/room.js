@@ -2,7 +2,7 @@
 // Truth rule on screen: facts (agents, documents, proofs) are factual marks; narrations
 // (round summaries, coach line, decision) are drawn in Marcel's voice and never as a proof.
 // Journal data only ever reaches the DOM through textContent.
-import { reduce, UNLOCKED_MAX } from "./model.js";
+import { mergeSnapshot, reduce, UNLOCKED_MAX } from "./model.js";
 import { STRINGS, resolveLang, t } from "./i18n.js";
 import { oneLine, shortCommand } from "./format.js";
 
@@ -367,20 +367,17 @@ function add(entry) {
 }
 
 async function fetchSnapshot() {
+  const atRequest = lastSeq; // what we held when the request left
   const response = await fetch("/api/snapshot", { cache: "no-store", credentials: "same-origin" });
   if (!response.ok) throw new Error(`snapshot ${response.status}`);
   const snapshot = await response.json();
   snapshotState = snapshot.state ?? null;
-  // the snapshot is the journal as it is now: it replaces what we held, so a journal that was
-  // started over (seq back to 1) is not hidden behind old entries
-  const streamed = [...events.values()];
-  const before = lastSeq;
+  // the snapshot replaces what we held; a journal started over (seq back to 1) is not hidden
+  const merged = mergeSnapshot([...events.values()], snapshot.events, atRequest);
   events.clear();
-  lastSeq = 0;
-  for (const entry of Array.isArray(snapshot.events) ? snapshot.events : []) add(entry);
-  const top = lastSeq;
-  for (const entry of streamed) if (entry.seq > top) add(entry);
-  return lastSeq < before; // the journal went backwards
+  for (const entry of merged.events) events.set(entry.seq, entry);
+  lastSeq = merged.lastSeq;
+  return merged.restarted;
 }
 
 // the stream carries journal entries only: a chapter change or a stop also changes state.json

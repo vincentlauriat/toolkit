@@ -147,3 +147,25 @@ export function reduce(snapshotState, events) {
     specsWrittenSeq: docs.reduce((last, doc) => (doc.writtenSeq > (last ?? -Infinity) ? doc.writtenSeq : last), null),
   };
 }
+
+/**
+ * The events to hold after a snapshot refetch. `atRequest` is the last seq held when the fetch
+ * was sent. The snapshot is the journal as it is now and wins for every seq it holds; entries
+ * streamed while it was fetched (seq above both) are kept. A snapshot that ends below
+ * `atRequest` means the journal was started over: then only the snapshot counts.
+ */
+export function mergeSnapshot(held, snapshotEvents, atRequest) {
+  const valid = (entry) => isObject(entry) && Number.isInteger(entry.seq);
+  const events = new Map();
+  for (const entry of Array.isArray(snapshotEvents) ? snapshotEvents : []) {
+    if (valid(entry)) events.set(entry.seq, entry);
+  }
+  let top = 0; // a loop, not Math.max(...keys): a long journal would overflow the call stack
+  for (const seq of events.keys()) top = Math.max(top, seq);
+  const restarted = top < atRequest;
+  if (!restarted) {
+    for (const entry of held) if (valid(entry) && entry.seq > top) events.set(entry.seq, entry);
+  }
+  const merged = [...events.values()].sort((a, b) => a.seq - b.seq);
+  return { events: merged, restarted, lastSeq: merged.length ? merged[merged.length - 1].seq : 0 };
+}

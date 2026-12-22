@@ -14,7 +14,8 @@ sys.path.insert(0, str(RUNTIME))
 
 import marcel_journal as mj  # noqa: E402
 
-CHECK = "python3 -I /plugins/marcel/skills/marcel/scripts/check.py docs/specs"
+CHECK = "python3 -I /plugins/marcel/skills/marcel/check.py docs/specs"
+PASS = "OK: all checks pass\n"
 
 
 class HookTest(unittest.TestCase):
@@ -182,21 +183,35 @@ class HookTest(unittest.TestCase):
     def test_check_tag_needs_an_execution(self):
         self.start_run()
         executed = [
-            "cat <<EOF > notes\nhello\nEOF\npython3 check.py docs", "python3 check.py d <<EOF\ny\nEOF",
-            CHECK, "python scripts/check.py", "cd docs && /usr/bin/python3.12 -I ../check.py .",
-            'python3 -I "/My Plugins/scripts/check.py" docs/specs', "LANG=C python3 -W error check.py",
+            "cat <<EOF > notes\nhello\nEOF\npython3 /p/skills/marcel/check.py docs",
+            "python3 skills/marcel/check.py d <<EOF\ny\nEOF",
+            CHECK, "cd docs && /usr/bin/python3.12 -I ../skills/marcel/check.py .",
+            'python3 -I "/My Plugins/marcel/skills/marcel/check.py" docs/specs',
+            "LANG=C python3 -W error /x/skills/marcel/check.py",
+            # the form SKILL.md teaches once the skill directory is filled in, and other partial quotes
+            'python3 -I "/a b/skills/marcel"/check.py docs/specs',
+            'python3 -I "/a/b"/skills/marcel/check.py docs/specs',
+            "python3 -I '/a'/skills/'marcel'/check.py docs/specs",
+            # a command-rewriting hook may prefix the command
+            "rtk python3 -I /x/skills/marcel/check.py docs/specs",
+            "LANG=C rtk python3 -I '/x/skills/marcel/check.py' docs/specs",
         ]
         read = [
             "cat check.py", "grep -n python check.py", "grep python3 skills/check.py",
             "echo python3 check.py", "python3 -m py_compile check.py", "python3 other.py check.py",
             "python3 my-check.py",
+            # only the plugin's own checker proves the documents
+            "python3 check.py docs", "python3 tools/check.py", "python scripts/check.py",
+            "python3 /x/skills/other/check.py", "python3 /x/notskills/marcel/check.py",
+            "python3 /x/skills/marcel/check.py.bak", "echo rtk python3 /x/skills/marcel/check.py",
+            "rtk echo python3 /x/skills/marcel/check.py",
             "cat <<EOF\npython3 check.py\nEOF", "cat > ci.sh <<-'END'\n\tpython3 check.py\n\tEND",
             "cat <<EOF\npython3 check.py",
         ]
         for tag, commands in (("check", executed), ("other", read)):
             for command in commands:
                 with self.subTest(command=command):
-                    self.hook(self.bash(command))
+                    self.hook(self.bash(command, stdout=PASS))
                     self.assertEqual(self.last_fact()[1]["tag"], tag)
 
     def test_failed_counts_are_not_ok(self):
@@ -218,7 +233,6 @@ class HookTest(unittest.TestCase):
             (self_test, "self-test FAILED (2/5 mutations not caught)", (0, 2)),
             (self_test, "FAIL checker catches: empty file\nOK   checker catches: x", (0, 1)),
             (self_test, "self-test needs a passing baseline; fix the documents first", (0, 1)),
-            (self_test, "", (0, 1)),
         ]
         for command, output, (passed, failed) in cases:
             with self.subTest(output=output):
@@ -264,6 +278,8 @@ class HookTest(unittest.TestCase):
             f"python3 {room}marcel_server.py start --project /p --open",
             'python3 "/plug ins/runtime/marcel_journal.py" status --project /p',
             "cd /p && /usr/bin/python3 runtime/marcel_server.py stop --project .",
+            f"rtk python3 {room}marcel_journal.py chapter 2 --project /p",
+            "python3 \"/a/b\"/runtime/marcel_server.py start --project /p",
         ):
             with self.subTest(command=command):
                 self.hook(self.bash(command))
@@ -282,9 +298,127 @@ class HookTest(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 before = len(mj.read(self.p))
-                self.hook(self.bash(command))
+                self.hook(self.bash(command, stdout=PASS))
                 self.assertEqual(len(mj.read(self.p)), before + 1)
                 self.assertEqual(self.last_fact()[1]["tag"], label)
+
+    def test_check_probes(self):
+        """A proof needs the checker's own verdict: anything else is not a proof of success."""
+        self.start_run(test_command="npm test")
+        cases = [
+            # (payload, expected tag, ok, counts)
+            (self.bash("python3 tools/check.py", stdout=PASS), "other", True, None),
+            (self.bash("python3 -I /x/skills/marcel/check.py --help"), "other", True, None),
+            (self.bash(CHECK + " | tail -3"), "other", True, None),
+            (self.bash(CHECK + " --self-test | tail -3"), "other", True, None),
+            (self.bash(CHECK + " > /dev/null"), "other", True, None),
+            (self.bash(CHECK + " && npm test", stdout="Tests: 5 passed"), "test", True,
+             {"passed": 5, "failed": 0}),
+            (self.bash(CHECK, interrupted=True), "other", False, None),
+            (self.bash(CHECK, stdout=PASS), "check", True, {"passed": 0, "failed": 0}),
+            (self.bash(CHECK, stdout="FAIL a\n7 problem(s)\n"), "check", False, {"passed": 0, "failed": 7}),
+            (self.bash_failure(CHECK, "Exit code 1\nFAIL a\n7 problem(s)"), "check", False,
+             {"passed": 0, "failed": 7}),
+            # the real checker ran and failed without a line we know: a failed check, never a pass
+            (self.bash_failure(CHECK, "Exit code 1\n"), "check", False, None),
+            (self.bash_failure("python3 -I /x/skills/marcel/check.py --help", "Exit code 1\nUsage: ..."),
+             "check", False, None),
+            # a success line under a failing exit code is not a pass
+            (self.bash_failure(CHECK + " && false", "Exit code 1\nOK: all checks pass"), "check", False,
+             {"passed": 0, "failed": 0}),
+        ]
+        for payload, tag, ok, found in cases:
+            with self.subTest(command=payload["tool_input"]["command"], hook=payload["hook_event_name"]):
+                self.hook(payload)
+                data = self.last_fact()[1]
+                self.assertEqual((data["tag"], data["ok"], data["counts"]), (tag, ok, found))
+
+    def test_session_is_adopted_then_enforced(self):
+        self.start_run()
+        init = 'python3 "/x/skills/marcel"/../../runtime/marcel_journal.py init --project /p --lang fr --mode new'
+        self.hook(self.bash(init, session_id="s1"))
+        self.assertEqual(mj.read(self.p), [])  # the room command itself is not a fact
+        self.assertEqual(mj.load_state(self.p)["session_id"], "s1")
+        self.hook(self.bash("true", session_id="other"))
+        self.hook({"hook_event_name": "SubagentStart", "agent_id": "a9", "agent_type": "x",
+                   "session_id": "other"})
+        self.hook(self.bash("true"))  # bound run, no session: not ours
+        self.assertEqual(mj.read(self.p), [])
+        self.hook(self.bash("ls", session_id="s1"))
+        self.assertEqual(self.last_fact()[1]["command"], "ls")
+        self.assertEqual(mj.load_state(self.p)["session_id"], "s1")
+
+    def test_init_rebinds_the_run(self):
+        self.start_run()
+        self.hook(self.bash("true", session_id="s1"))
+        mj.update_state(self.p, status="stopped_early")
+        mj.init_run(self.p, "fr", "new")  # a later Marcel session resumes the run
+        self.assertIsNone(mj.load_state(self.p)["session_id"])
+        self.hook(self.bash("pwd", session_id="s2"))
+        self.assertEqual(self.last_fact()[1]["command"], "pwd")
+        self.hook(self.bash("ls", session_id="s1"))
+        self.assertEqual(self.last_fact()[1]["command"], "pwd")
+
+    def test_unbound_run_records_without_a_session(self):
+        self.start_run()
+        self.hook(self.bash("true"))
+        self.assertEqual(self.last_fact()[1]["command"], "true")
+        self.assertIsNone(mj.load_state(self.p)["session_id"])
+
+    def test_file_write_unicode_forms(self):
+        import unicodedata
+        for folder_form, path_form in (("NFD", "NFC"), ("NFC", "NFD")):
+            with self.subTest(folder=folder_form, path=path_form), tempfile.TemporaryDirectory() as tmp:
+                project = Path(tmp) / unicodedata.normalize(folder_form, "Café")
+                project.mkdir()
+                mj.init_run(project, "fr", "new")
+                path = unicodedata.normalize(path_form, f"{project}/docs/specs/01-prd.md")
+                self.hook({"hook_event_name": "PostToolUse", "cwd": str(project), "tool_name": "Write",
+                           "tool_input": {"file_path": path, "content": "x"}, "tool_response": {}},
+                          env={**os.environ, "CLAUDE_PROJECT_DIR": str(project)}, cwd=project)
+                entries = mj.read(project)
+                self.assertEqual([(e["type"], e["data"]["path"]) for e in entries],
+                                 [("file_write", "docs/specs/01-prd.md")])
+
+    def hook_commands(self):
+        hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
+        return [entry["command"] for groups in hooks.values() for group in groups for entry in group["hooks"]]
+
+    def run_hook_command(self, command, payload, path):
+        return subprocess.run(
+            ["/bin/sh", "-c", command], input=payload, capture_output=True, timeout=10, cwd=str(self.p),
+            env={"PATH": path, "CLAUDE_PLUGIN_ROOT": str(ROOT), "CLAUDE_PROJECT_DIR": str(self.p)},
+        )
+
+    def test_hook_commands_never_disturb_users_without_a_run(self):
+        """Without a Marcel run, python3 is never started, even where it is missing."""
+        import shutil
+        if shutil.which("python3", path="/bin"):
+            self.skipTest("/bin holds a python3")
+        # bigger than a pipe buffer: stdin is drained even when nothing else runs
+        big = json.dumps(self.bash("true", stdout="x" * 200_000)).encode()
+        for command in self.hook_commands():
+            with self.subTest(command=command):
+                done = self.run_hook_command(command, big, "/bin")
+                self.assertEqual((done.returncode, done.stdout, done.stderr), (0, b"", b""))
+        self.assertFalse((self.p / ".marcel").exists())
+        # a run without python3 on the PATH: still exit 0, still silent
+        self.start_run()
+        for command in self.hook_commands():
+            with self.subTest(command=command, run=True):
+                done = self.run_hook_command(command, big, "/bin")
+                self.assertEqual((done.returncode, done.stdout, done.stderr), (0, b"", b""))
+
+    def test_hook_commands_record_during_a_run(self):
+        self.start_run()
+        with tempfile.TemporaryDirectory() as bin_dir:
+            os.symlink(sys.executable, Path(bin_dir) / "python3")
+            payload = json.dumps(self.bash("echo hi")).encode()
+            commands = self.hook_commands()
+            for command in commands:
+                done = self.run_hook_command(command, payload, f"{bin_dir}:/bin:/usr/bin")
+                self.assertEqual((done.returncode, done.stdout, done.stderr), (0, b"", b""))
+        self.assertEqual([e["data"]["command"] for e in mj.read(self.p)], ["echo hi"] * len(commands))
 
     def test_hooks_json_valid(self):
         hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]

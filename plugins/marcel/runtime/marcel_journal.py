@@ -81,6 +81,13 @@ def _ignore_marcel_dir(project: Path) -> None:
         fh.write(separator + line + b"\n")
 
 
+def _ignore_run_dir(run_dir: Path) -> None:
+    """Keep the run out of any repository, even one created after it (no .git at init)."""
+    ignore = run_dir / ".gitignore"
+    if not ignore.exists():
+        ignore.write_text("*\n", encoding="utf-8")
+
+
 def _backup_run(run_dir: Path) -> None:
     """Set aside a run whose state is unusable, so that starting over loses nothing."""
     name = "backup-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -97,17 +104,21 @@ def _backup_run(run_dir: Path) -> None:
 
 
 def init_run(project: Path, lang: str, mode: str, specs_dir: str = "docs/specs") -> dict:
-    """Start a run or resume the existing one, whatever its status. Never empties a journal."""
+    """Start a run or resume the existing one, whatever its status. Never empties a journal.
+
+    The run is unbound afterwards: the hook binds it to the session of the next event, which is
+    this very `init` command, so that other sessions in the same folder are never journaled.
+    """
     project = Path(project)
     run_dir = project / MARCEL_DIR
     run_dir.mkdir(parents=True, exist_ok=True)
     with _locked(project):
+        _ignore_run_dir(run_dir)
         _ignore_marcel_dir(project)
         state = load_state(project)
         if state:
-            if state.get("status") != "active":
-                state = {**state, "status": "active"}
-                _write_state(project, state)
+            state = {**state, "status": "active", "session_id": None}
+            _write_state(project, state)
             return state
         journal = run_dir / JOURNAL
         if (run_dir / STATE).exists() or (journal.exists() and journal.stat().st_size):
@@ -115,6 +126,7 @@ def init_run(project: Path, lang: str, mode: str, specs_dir: str = "docs/specs")
         state = {
             "version": 1, "status": "active", "chapter": 1, "lang": lang, "mode": mode,
             "specs_dir": specs_dir, "test_command": None, "started_at": _now(), "server": None,
+            "session_id": None,
         }
         journal.touch()
         _write_state(project, state)
@@ -128,6 +140,17 @@ def update_state(project: Path, **changes) -> dict:
         state = {**_require_state(project), **changes}
         _write_state(project, state)
     return state
+
+
+def adopt_session(project: Path, session_id: str) -> str | None:
+    """Bind an unbound run to `session_id`; return the session the run is bound to (compare-and-set)."""
+    project = Path(project)
+    with _locked(project):
+        state = _require_state(project)
+        if state.get("session_id") is None:
+            state = {**state, "session_id": session_id}
+            _write_state(project, state)
+        return state.get("session_id")
 
 
 def _parse_entry(line: bytes) -> dict | None:
@@ -196,6 +219,7 @@ _VALUE = (rf"""(?:{_QUOTED}|{_BARE})"""
 # Lazy scan up to a keyword inside a name. A lookahead is never re-entered, which avoids the
 # quadratic backtracking of `name*KEYWORD name*` on runs such as "keykeykey...".
 _SECRET_AHEAD = r"[A-Za-z0-9_\-]*?"
+_MYSQL_PASSWORD = re.compile(rf"(?<!\S)(-p)(?=\S){_VALUE}")
 _REDACTIONS = [
     # Bearer and Basic first, so that `Authorization=Bearer x` does not leave x behind.
     # Case-sensitive: "add basic auth" is prose.
@@ -215,6 +239,18 @@ _REDACTIONS = [
     (re.compile(
         r"(--(?:password|token|secret|api-key|apikey|secret-key|access-token|auth-token)(?:=|\s+(?!--)))"
         + _VALUE, re.I), r"\1" + _HIDDEN),
+    # unquoted secret header: -H apikey:value
+    (re.compile(
+        rf"(?<!\S)((?:-H|--header)(?:=|\s+))(?={_SECRET_AHEAD}(?:KEY|TOKEN|SECRET|AUTH|PASSWORD))"
+        r"([A-Za-z0-9_\-]+:)[^\s\"';&|]+", re.I), r"\1\2" + _HIDDEN),
+    # password of a user:password pair (curl -u, --user); a URL scheme (redis://) is not a user
+    (re.compile(r"""(?<!\S)((?:-u|--user)(?:=|[ \t]*)(["'])[^\s:"'/]*:)(?!//)(?:(?!\2).)*"""),
+     r"\1" + _HIDDEN),
+    (re.compile(r"""(?<!\S)((?:-u|--user)(?:=|[ \t]*)[^\s:"'/]*:)(?!//)[^\s"';&|]+"""), r"\1" + _HIDDEN),
+    # attached password of a MySQL client (-pVALUE), only within a mysql or mariadb command:
+    # elsewhere -p is a port or a flag (ssh -p2222, cp -pR)
+    (re.compile(r"""(?<![^\s;&|(/])(?:mysql\w*|mariadb\w*)(?=\s)(?:"[^"]*"|'[^']*'|[^;&|\n"'])*"""),
+     lambda m: _MYSQL_PASSWORD.sub(r"\1" + _HIDDEN, m[0])),
     (re.compile(r"[A-Za-z0-9_\-]{32,}"), _HIDDEN),
 ]
 

@@ -3,14 +3,14 @@
     "SubagentStart": [
       {
         "hooks": [
-          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/runtime/marcel_hook.py\"", "timeout": 5 }
+          { "type": "command", "command": "if [ -f \"${CLAUDE_PROJECT_DIR:-$PWD}/.marcel/state.json\" ]; then python3 \"${CLAUDE_PLUGIN_ROOT}/runtime/marcel_hook.py\" 2>/dev/null; else cat >/dev/null; fi; exit 0", "timeout": 5 }
         ]
       }
     ],
     "SubagentStop": [
       {
         "hooks": [
-          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/runtime/marcel_hook.py\"", "timeout": 5 }
+          { "type": "command", "command": "if [ -f \"${CLAUDE_PROJECT_DIR:-$PWD}/.marcel/state.json\" ]; then python3 \"${CLAUDE_PLUGIN_ROOT}/runtime/marcel_hook.py\" 2>/dev/null; else cat >/dev/null; fi; exit 0", "timeout": 5 }
         ]
       }
     ],
@@ -18,7 +18,7 @@
       {
         "matcher": "Bash|Write|Edit|MultiEdit",
         "hooks": [
-          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/runtime/marcel_hook.py\"", "timeout": 5 }
+          { "type": "command", "command": "if [ -f \"${CLAUDE_PROJECT_DIR:-$PWD}/.marcel/state.json\" ]; then python3 \"${CLAUDE_PLUGIN_ROOT}/runtime/marcel_hook.py\" 2>/dev/null; else cat >/dev/null; fi; exit 0", "timeout": 5 }
         ]
       }
     ],
@@ -26,7 +26,7 @@
       {
         "matcher": "Bash",
         "hooks": [
-          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/runtime/marcel_hook.py\"", "timeout": 5 }
+          { "type": "command", "command": "if [ -f \"${CLAUDE_PROJECT_DIR:-$PWD}/.marcel/state.json\" ]; then python3 \"${CLAUDE_PLUGIN_ROOT}/runtime/marcel_hook.py\" 2>/dev/null; else cat >/dev/null; fi; exit 0", "timeout": 5 }
         ]
       }
     ]

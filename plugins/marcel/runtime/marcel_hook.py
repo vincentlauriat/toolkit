@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 FILE_TOOLS = ("Write", "Edit", "MultiEdit")
@@ -15,23 +16,16 @@ FILE_TOOLS = ("Write", "Edit", "MultiEdit")
 # a Python interpreter in command position, up to the script it runs
 PYTHON_RUN = (
     r"(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*"  # start of a command, after its environment variables
+    r"(?:rtk\s+)?"  # a command-rewriting hook may prefix the command with its own wrapper
     r"(?:[^\s;&|]*/)?python(?:\d(?:\.\d+)?)?\s+"
     r"(?:-[WX]\s+\S+\s+|-[bBdEhiIOPqsSuv]+\s+)*"  # interpreter options; -c and -m run something else
 )
-# check.py run by it; reading or naming the file proves nothing
-CHECK_RUN = re.compile(
-    PYTHON_RUN +
-    r"""(?:"(?:[^"]*/)?check\.py"|'(?:[^']*/)?check\.py'|(?:[^\s;&|"']*/)?check\.py)"""
-    r"(?=$|[\s;&|)<>])"
-)
-# Marcel's own control room scripts; their path may be only partly quoted ("dir"/../runtime/x.py)
-ROOM_SCRIPT = r"marcel_(?:journal|server)\.py"
-ROOM_RUN = re.compile(
-    PYTHON_RUN +
-    rf"""(?:"(?:[^"]*/)?{ROOM_SCRIPT}"|'(?:[^']*/)?{ROOM_SCRIPT}'"""  # wholly quoted path
-    rf"""|(?:(?:"[^"]*"|'[^']*'|[^\s;&|"'])*?/)?{ROOM_SCRIPT})"""
-    r"(?=$|[\s;&|)<>])"
-)
+# the script, one shell word whose parts may be quoted: "dir"/../runtime/x.py, '/a'/b/'c'.py
+SCRIPT_RUN = re.compile(PYTHON_RUN + r"""((?:"[^"]*"|'[^']*'|\\.|[^\s;&|"'\\<>()])+)""")
+# the plugin's own checker; a user's tools/check.py proves nothing about the documents
+CHECKER = re.compile(r"(?:^|/)skills/marcel/check\.py\Z")
+# Marcel's own control room scripts
+ROOM_SCRIPT = re.compile(r"(?:^|/)marcel_(?:journal|server)\.py\Z")
 # a heredoc body is data, not commands (the opening line is kept)
 HEREDOC = re.compile(r"""((?<!<)<<(?!<)-?[ \t]*\\?(["']?)([\w-]+)\2[^\n]*\n).*?(?:^\t*\3$|\Z)""",
                      re.M | re.S)
@@ -66,16 +60,28 @@ def fields(payload: dict) -> dict:
     }
 
 
+def _unquoted(word: str) -> str:
+    return re.sub(r""""([^"]*)"|'([^']*)'|\\(.)""", lambda m: m[1] or m[2] or m[3] or "", word)
+
+
+def scripts(command: str) -> list:
+    """Paths of the scripts the command runs with Python; heredoc bodies are data, not commands."""
+    return [_unquoted(m[1]) for m in SCRIPT_RUN.finditer(HEREDOC.sub(r"\1", command))]
+
+
 def runs_room(command: str) -> bool:
-    return bool(ROOM_RUN.search(HEREDOC.sub(r"\1", command)))
+    return any(ROOM_SCRIPT.search(path) for path in scripts(command))
+
+
+def runs_checker(command: str) -> bool:
+    return any(CHECKER.search(path) for path in scripts(command))
 
 
 def tag(command: str, test_command: str | None) -> str:
-    if CHECK_RUN.search(HEREDOC.sub(r"\1", command)):
+    """What a command claims to be. A "check" still needs the checker's verdict (see `fact`)."""
+    if runs_checker(command):
         return "check"
-    if test_command and test_command in command:
-        return "test"
-    return "other"
+    return "test" if test_command and test_command in command else "other"
 
 
 def runner_counts(output: str) -> tuple | None:
@@ -104,25 +110,27 @@ def runner_counts(output: str) -> tuple | None:
             sum(int(found[-1]) for found in (failed, errors) if found))
 
 
-def check_counts(output: str, command: str, executed: bool) -> tuple | None:
-    """(passed, failed) of check.py. When it was executed, anything short of success is a failure."""
+def _plain(output: str) -> str:
+    return re.sub(r"\x1b\[[0-9;]*m", "", output)
+
+
+def check_counts(output: str) -> tuple | None:
+    """(passed, failed) of check.py, or None when its output holds none of its verdict lines."""
+    output = _plain(output)
     self_passed = re.findall(r"^OK: self-test passed \((\d+)/\d+ mutations caught\)", output, re.M)
     failures = re.findall(r"^(\d+) problem\(s\)$|^self-test FAILED \((\d+)/", output, re.M)
-    failed = sum(int(problems or missed) for problems, missed in failures)
-    if executed and not failed:
-        failed = len(re.findall(r"^(?:FAIL |self-test needs )", output, re.M))
-        if "--self-test" in command and not self_passed:
-            failed = max(1, failed)
+    failed = (sum(int(problems or missed) for problems, missed in failures)
+              or len(re.findall(r"^(?:FAIL |self-test needs )", output, re.M)))
     if not (failed or self_passed or re.search(r"^OK: all checks pass$", output, re.M)):
         return None
     return sum(map(int, self_passed)), failed
 
 
-def counts(output: str, command: str, label: str) -> dict | None:
+def counts(output: str) -> dict | None:
     """Passed and failed tests announced by summary lines; only these two integers are kept."""
-    output = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    output = _plain(output)
     # both can be there, as in "check.py docs && npm test"
-    found = [c for c in (runner_counts(output), check_counts(output, command, label == "check")) if c]
+    found = [c for c in (runner_counts(output), check_counts(output)) if c]
     if not found:
         return None
     return {"passed": sum(p for p, _ in found), "failed": sum(f for _, f in found)}
@@ -141,18 +149,30 @@ def fact(event: dict, project: Path, state: dict, redact) -> tuple | None:
     command, file_path = event["command"], event["file_path"]
     if tool == "Bash" and isinstance(command, str):
         # from the raw command, before redaction; a background command has not finished yet
-        label = "other" if event["background"] else tag(command, state.get("test_command"))
+        test_command = state.get("test_command")
+        label = "other" if event["background"] else tag(command, test_command)
+        if label == "check" and check_counts(event["output"]) is None:
+            # Truth rule. Only the checker's own verdict lines make a proof: a success line
+            # (OK: all checks pass / OK: self-test passed) or a failure line (N problem(s), FAIL,
+            # self-test FAILED / needs). Without one, a real run of the checker that exited
+            # non-zero is a failed check (counts unknown); one that exited 0 or was interrupted
+            # proves nothing (--help, output piped away or redirected): it is not a check at all,
+            # and may still be the test command.
+            exit_code = event["exit_code"]
+            if exit_code is None or exit_code == 0:
+                label = "test" if test_command and test_command in command else "other"
         if label == "other" and runs_room(command):
             return None  # the control room does not report on itself
-        found = counts(event["output"], command, label) if label != "other" else None
+        found = counts(event["output"]) if label != "other" else None
         return "command", {
             "command": redact(command), "exit_code": event["exit_code"], "ok": event["ok"] and not (found and found["failed"]),
             "tag": label, "agent_id": agent_id,
             "counts": found,
         }
     if name == "PostToolUse" and tool in FILE_TOOLS and isinstance(file_path, str):
-        root = project.resolve()
-        target = (root / file_path).resolve()
+        # one Unicode form on both sides: macOS may give the folder in NFD and the path in NFC
+        root = Path(unicodedata.normalize("NFC", str(project.resolve())))
+        target = Path(unicodedata.normalize("NFC", str((project.resolve() / file_path).resolve())))
         if root not in target.parents:
             return None
         return "file_write", {
@@ -178,7 +198,16 @@ def record(raw: bytes) -> None:
     state = marcel_journal.active_state(project)
     if not state:
         return
-    entry = fact(fields(payload or json.loads(raw)), project, state, marcel_journal.redact)
+    payload = payload or json.loads(raw)
+    # A run belongs to one session: the first event after `init` (that command itself) binds it,
+    # then events of any other session in the same folder are not Marcel's.
+    session = payload.get("session_id")
+    if isinstance(session, str) and session:
+        if marcel_journal.adopt_session(project, session) != session:
+            return
+    elif state.get("session_id") is not None:
+        return
+    entry = fact(fields(payload), project, state, marcel_journal.redact)
     if entry:
         marcel_journal.append(project, "fact", *entry)
 

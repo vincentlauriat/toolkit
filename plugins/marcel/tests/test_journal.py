@@ -92,6 +92,34 @@ class JournalTest(unittest.TestCase):
         mj.init_run(self.p, "fr", "new")
         self.assertEqual(ignore.read_text().splitlines(), ["node_modules/", ".marcel/"])
 
+    def test_init_ignores_its_folder_without_git(self):
+        import shutil
+        import subprocess
+        mj.init_run(self.p, "fr", "new")
+        self.assertEqual((self.p / ".marcel" / ".gitignore").read_text(), "*\n")
+        self.assertFalse((self.p / ".gitignore").exists())
+        if shutil.which("git"):
+            subprocess.run(["git", "init", "-q", str(self.p)], check=True)
+            status = subprocess.run(["git", "-C", str(self.p), "status", "--porcelain", "--untracked-files=all"],
+                                    capture_output=True, text=True, check=True).stdout
+            self.assertEqual(status, "")
+        # a resumed run gets it back
+        (self.p / ".marcel" / ".gitignore").unlink()
+        mj.init_run(self.p, "fr", "new")
+        self.assertEqual((self.p / ".marcel" / ".gitignore").read_text(), "*\n")
+
+    def test_init_unbinds_the_session(self):
+        state = mj.init_run(self.p, "fr", "new")
+        self.assertIsNone(state["session_id"])
+        self.assertEqual(mj.adopt_session(self.p, "s1"), "s1")
+        self.assertEqual(mj.adopt_session(self.p, "s2"), "s1")  # first one wins
+        self.assertEqual(mj.load_state(self.p)["session_id"], "s1")
+        self.assertIsNone(mj.init_run(self.p, "fr", "new")["session_id"])  # active run resumed
+        mj.adopt_session(self.p, "s1")
+        mj.update_state(self.p, status="stopped_early")
+        self.assertIsNone(mj.init_run(self.p, "fr", "new")["session_id"])  # stopped run resumed
+        self.assertIsNone(mj.load_state(self.p)["session_id"])
+
     def test_append_sequences(self):
         mj.init_run(self.p, "fr", "new")
         seqs = [mj.append(self.p, "fact", "ping", {"i": i})["seq"] for i in range(3)]
@@ -191,13 +219,33 @@ class JournalTest(unittest.TestCase):
             ('git commit -m "add basic auth"', 'git commit -m "add basic auth"'),
             ("x" * 300 + "_KEY=abc", "•••=•••"),
             ("docker run --env=API_KEY=abc img", "docker run --env=API_KEY=••• img"),
+            # password of a user:password pair
+            ("curl -u admin:hunter2 https://h", "curl -u admin:••• https://h"),
+            ("curl --user admin:hunter2 https://h", "curl --user admin:••• https://h"),
+            ("curl --user=admin:hunter2 u", "curl --user=admin:••• u"),
+            ('curl -u "admin:hunt er2" u', 'curl -u "admin:•••" u'),
+            ("curl -uadmin:hunter2 u", "curl -uadmin:••• u"),
+            ("sort -u file", "sort -u file"),
+            # attached password of a MySQL client
+            ("mysql -u root -pHunter2 db", "mysql -u root -p••• db"),
+            ("mysqldump -h db -p'a b' app > a.sql", "mysqldump -h db -p••• app > a.sql"),
+            ("cd x && /usr/bin/mariadb -pS3cret", "cd x && /usr/bin/mariadb -p•••"),
+            ("mysql -u root -p db", "mysql -u root -p db"),
+            ("find . -path ./x -print && cp -pR a b && ssh -p2222 h", "find . -path ./x -print && cp -pR a b && ssh -p2222 h"),
+            ("mysql -e 'x' ; mkdir -pv d", "mysql -e 'x' ; mkdir -pv d"),
+            # unquoted secret header
+            ("curl -H apikey:short u", "curl -H apikey:••• u"),
+            ("curl --header X-Api-Key:abc u", "curl --header X-Api-Key:••• u"),
+            ("curl -H Accept:text/plain u", "curl -H Accept:text/plain u"),
         ]
         for command, expected in cases:
             with self.subTest(command=command):
                 self.assertEqual(mj.redact(command), expected)
         # hooks run redact() on every command: a huge one must not stall the session
         for huge in ("a" * 50_000, "a." * 25_000, 'KEY=a"b" ' * 5_000,
-                     "key" * 8_000, "key" * 20_000, '"' + "key" * 20_000):
+                     "key" * 8_000, "key" * 20_000, '"' + "key" * 20_000,
+                     "mysql " * 10_000, "mysql -x" * 10_000, " -u a" * 10_000, " -u a:" * 10_000,
+                     "-H " * 15_000, "-H key" * 10_000, "curl -u " * 8_000):
             start = time.perf_counter()
             mj.redact(huge)
             self.assertLess(time.perf_counter() - start, 2, huge[:20])

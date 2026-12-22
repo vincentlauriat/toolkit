@@ -55,7 +55,7 @@ No terminal? Marcel can also be installed from Cowork in Claude Desktop, then us
 
 **User guide**: https://vincentlauriat.github.io/toolkit/marcel/ — what to prepare, a walkthrough of a session (new idea and existing codebase), how to read the result, building from the specs and keeping them up to date.
 
-**Python 3** is needed for the checker and the control room; without it Marcel still interviews and writes the documents, and nothing of the plugin starts Python (on a Mac without the Command Line Tools, it never runs the `python3` stub that would offer to install them). Optional: `mmdc` ([mermaid-cli](https://github.com/mermaid-js/mermaid-cli)) to render the Mermaid diagrams; without it they are only checked statically.
+**Python 3** is needed for the checker and the control room; without it Marcel still interviews and writes the documents, and nothing of the plugin starts Python (on a Mac without the Command Line Tools, it never runs the `python3` stub that would offer to install them). Mermaid diagrams are checked statically; render them yourself with `mmdc` ([mermaid-cli](https://github.com/mermaid-js/mermaid-cli)) if you want images.
 
 #### The control room
 

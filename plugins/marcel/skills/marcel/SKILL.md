@@ -93,6 +93,8 @@ A local web page that shows the run as it happens. You only *narrate* what you t
 | `server` | `python3 "${CLAUDE_SKILL_DIR}"/../../runtime/marcel_server.py` |
 | `check` | `python3 -I "${CLAUDE_SKILL_DIR}"/check.py` |
 
+**Only these commands.** During a run, the only commands are `room` calls (or their Bash form when the tool is absent). Write and fix the documents with the file tools (`Write`, `Edit`), never with the shell or a script; no probes (`command -v`, `ls`…) and no ad-hoc scripts, even to compute something: each shell command makes Claude Code ask the user for permission.
+
 **Asking once.** Claude Code may ask the user once to allow the `room` tool. Just before the first `room` call of the run (before `init`), tell them once, in one plain sentence in their language: « Claude Code peut vous demander une fois d’autoriser Marcel à mettre à jour sa salle de contrôle : choisissez l’option qui dit de ne plus demander, et il ne demandera plus dans ce projet. » Never repeat it; skip it when you use the Bash commands.
 
 **Start**, in every mode, once Step 0 has picked it and before the first interview question (in Portuguese with no variant signal, ask the variant first). Make all four calls, in this order:
@@ -218,7 +220,7 @@ Specs exist; do not re-run the interview.
 1. Read all seven files. Ask once via `AskUserQuestion` (multiSelect): *Ajouter/modifier une fonctionnalité* / *Changement technique* / *Resynchroniser avec le code* / *Autre*, then one plain-chat question on the details.
 2. Run the *Confirmation* step on the **delta only**: what changes, what ripples into other documents, new contradictions.
    Re-run every Confirmation check on the delta, including: can the success metric still be measured, and does shipped code contradict the specs' intent (privacy, access, storage)? Document what the code does, and open a task or an open question for each gap.
-3. Edit **in place**, never regenerate a file: the user may have hand-edited it. Use exact, minimal replacements (if the folder is in git, `git diff` shows hand edits since the last commit). Propagate in dependency order (PRD → … → ImplementationPlan), then refresh `00-overview.md` last, and keep names verbatim. Re-check every *observed* fact the delta touches against the code.
+3. Edit **in place**, never regenerate a file: the user may have hand-edited it. Use exact, minimal replacements with `Edit`. Propagate in dependency order (PRD → … → ImplementationPlan), then refresh `00-overview.md` last, and keep names verbatim. Re-check every *observed* fact the delta touches against the code.
    - **Added feature** → new PRD row, story, criterion and traceability row. **Removed feature** → its PRD row moves to *Out of scope* (with the reason) and its traceability row goes; its story and criterion are struck through with the date, not deleted.
    - **Planned → shipped** → status changes, *observed* path added, traceability Tasks becomes `existing: path` plus any remaining tasks.
    - **Finished tasks** stay in the plan, marked done, so `depends on` references and checkpoints stay valid.
@@ -269,13 +271,13 @@ The checker verifies:
 - no `{{` remains;
 - the **Traceability** table has one row per P0/P1 feature of the PRD, with the same priority as the PRD, non-empty Screens and Tasks cells, and every screen/entity named there exists in UserFlows / DataModel (exact whole-item match, ignoring markdown emphasis such as `**bold**` and code ticks; snake_case names are kept). Screens are the first-column cells of the UserFlows table(s) whose first header cell is *Screen* — a closed list: *Screen(s)*, *Écran(s)*, *Pantalla(s)*, *Tela(s)* (Brazil), *Ecrã(s)* (Portugal), *Schermata/Schermi*, *Bildschirm(e)*, *Ansicht(en)*, *Surface(s)*, *Superfície(s)*, optionally followed by *list* or a parenthesis; each traceability row appears once;
 - every entity (`- **Name** —` lines of DataModel's Entities section) is named in the authorization section;
-- Mermaid blocks start with a known diagram type and have balanced brackets (not checked inside `erDiagram`, whose cardinality operators are legitimately unbalanced). This is a static check only: if `mmdc` is installed, also render each block.
+- Mermaid blocks start with a known diagram type and have balanced brackets (not checked inside `erDiagram`, whose cardinality operators are legitimately unbalanced). This is a static check only.
 
 `--self-test` needs a passing baseline, so run it second. It then mutates copies of the real documents (placeholder inserted, empty file, overview link removed, traceability row removed, unknown screen in traceability); every mutation must be caught. Its last line reads `OK: self-test passed (n/n mutations caught)`.
 
 The checker proves structure, not truth: it does not verify that *observed* facts match the code. Re-read the cited files for the facts you wrote or changed.
 
-Fix gaps, then give the user: the file list, the top 3–5 open questions, and the suggested next step (step 1 of the implementation plan). Quote the last line of both commands rather than just saying they passed; for a non-technical user, add one plain sentence on what it means, and phrase the next step as what they do (e.g. hand the specs to Claude Code or a developer). Say whether Mermaid blocks were rendered (`mmdc`) or only checked statically.
+Fix gaps, then give the user: the file list, the top 3–5 open questions, and the suggested next step (step 1 of the implementation plan). Quote the last line of both commands rather than just saying they passed; for a non-technical user, add one plain sentence on what it means, and phrase the next step as what they do (e.g. hand the specs to Claude Code or a developer).
 
 ## Common mistakes
 

@@ -1,0 +1,171 @@
+import json
+import multiprocessing
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
+sys.path.insert(0, str(RUNTIME))
+
+import marcel_journal as mj  # noqa: E402
+
+WRITERS, PER_WRITER = 8, 50
+
+
+def _writer(project, barrier):
+    barrier.wait(timeout=30)
+    for i in range(PER_WRITER):
+        mj.append(Path(project), "fact", "ping", {"i": i})
+
+
+class JournalTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.p = Path(tmp.name)
+
+    def journal(self):
+        return self.p / ".marcel" / "journal.jsonl"
+
+    def test_init_creates_state_and_journal(self):
+        state = mj.init_run(self.p, "fr", "new")
+        self.assertEqual(mj.active_state(self.p), state)
+        self.assertEqual(state["status"], "active")
+        self.assertEqual(state["chapter"], 1)
+        self.assertEqual(state["specs_dir"], "docs/specs")
+        self.assertIsNone(state["test_command"])
+        self.assertIsNone(state["server"])
+        self.assertEqual(self.journal().read_bytes(), b"")
+        self.assertFalse((self.p / ".gitignore").exists())
+
+    def test_init_is_resume_safe(self):
+        first = mj.init_run(self.p, "fr", "new")
+        mj.append(self.p, "fact", "ping", {})
+        second = mj.init_run(self.p, "en", "existing")
+        self.assertEqual(second["started_at"], first["started_at"])
+        self.assertEqual(second["lang"], "fr")
+        self.assertEqual(len(mj.read(self.p)), 1)
+
+    def test_init_gitignore(self):
+        ignore = self.p / ".gitignore"
+        ignore.write_text("node_modules/")  # no trailing newline
+        mj.init_run(self.p, "fr", "new")
+        mj.init_run(self.p, "fr", "new")
+        self.assertEqual(ignore.read_text().splitlines(), ["node_modules/", ".marcel/"])
+
+    def test_append_sequences(self):
+        mj.init_run(self.p, "fr", "new")
+        seqs = [mj.append(self.p, "fact", "ping", {"i": i})["seq"] for i in range(3)]
+        self.assertEqual(seqs, [1, 2, 3])
+        self.assertEqual([e["seq"] for e in mj.read(self.p, since=1)], [2, 3])
+        # a truncated line from a crashed writer is skipped and does not corrupt the next one
+        with self.journal().open("ab") as fh:
+            fh.write(b'{"seq": 4, "ki')
+        # a stopped run still accepts entries
+        mj.update_state(self.p, status="stopped_after_specs")
+        self.assertEqual(mj.append(self.p, "narration", "stop", {})["seq"], 4)
+        self.assertEqual([e["seq"] for e in mj.read(self.p)], [1, 2, 3, 4])
+
+    def test_append_rejects_kind(self):
+        mj.init_run(self.p, "fr", "new")
+        with self.assertRaises(ValueError):
+            mj.append(self.p, "other", "ping", {})
+        self.assertEqual(mj.read(self.p), [])
+
+    def test_active_state_none(self):
+        self.assertIsNone(mj.active_state(self.p))
+        self.assertEqual(mj.read(self.p), [])
+        mj.init_run(self.p, "fr", "new")
+        mj.update_state(self.p, status="stopped")
+        self.assertIsNone(mj.active_state(self.p))
+        (self.p / ".marcel" / "state.json").write_text("{not json")
+        self.assertIsNone(mj.active_state(self.p))
+
+    def test_load_state_any_status(self):
+        self.assertIsNone(mj.load_state(self.p))
+        mj.init_run(self.p, "fr", "new")
+        mj.update_state(self.p, status="stopped")
+        self.assertEqual(mj.load_state(self.p)["status"], "stopped")
+        state_file = self.p / ".marcel" / "state.json"
+        for bad in (b"{not json", b"[1, 2]", b"\xff\xfe"):
+            state_file.write_bytes(bad)
+            self.assertIsNone(mj.load_state(self.p))
+
+    def test_concurrent_appends(self):
+        mj.init_run(self.p, "fr", "new")
+        ctx = multiprocessing.get_context("spawn")
+        barrier = ctx.Barrier(WRITERS)
+        procs = [ctx.Process(target=_writer, args=(str(self.p), barrier)) for _ in range(WRITERS)]
+        for proc in procs:
+            proc.start()
+        for proc in procs:
+            proc.join(timeout=60)
+        self.assertEqual([proc.exitcode for proc in procs], [0] * WRITERS)
+        entries = [json.loads(line) for line in self.journal().read_text().splitlines()]
+        total = WRITERS * PER_WRITER
+        self.assertEqual([e["seq"] for e in entries], list(range(1, total + 1)))
+
+    def test_redact_cases(self):
+        cases = [
+            ("export SUPABASE_KEY=abc123", "export SUPABASE_KEY=•••"),
+            ('API_TOKEN="x y" npm run deploy', "API_TOKEN=••• npm run deploy"),
+            ('curl -H "Authorization: Bearer eyJhbGciOi.xyz"', 'curl -H "Authorization: Bearer •••"'),
+            ("psql --password hunter2", "psql --password •••"),
+            ("echo ghp_0123456789abcdef0123456789abcdef0123", "echo •••"),
+            ("npm test", "npm test"),
+            ('git commit -m "add key rotation"', 'git commit -m "add key rotation"'),
+            ("db_password='a b' run", "db_password=••• run"),
+            ("cli --token=abc --secret 'x y'", "cli --token=••• --secret •••"),
+            ("PWD_X=a;echo ok", "PWD_X=•••;echo ok"),
+            ("API_KEY= npm test", "API_KEY= npm test"),
+            ('API_KEY="unterminated secret', "API_KEY=•••"),
+            ('AUTH="Bearer abc" go', "AUTH=••• go"),
+            ("docker login --password-stdin registry", "docker login --password-stdin registry"),
+        ]
+        for command, expected in cases:
+            with self.subTest(command=command):
+                self.assertEqual(mj.redact(command), expected)
+        # hooks run redact() on every command: a huge one must not stall the session
+        start = time.perf_counter()
+        mj.redact("a" * 50_000)
+        self.assertLess(time.perf_counter() - start, 1)
+
+    def test_cli_roundtrip(self):
+        def cli(command, *args):
+            return subprocess.run(
+                [sys.executable, str(RUNTIME / "marcel_journal.py"), command,
+                 "--project", str(self.p), *args],
+                capture_output=True, text=True)
+
+        def ok(command, *args):
+            result = cli(command, *args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(len(result.stdout.splitlines()), 1)
+            return json.loads(result.stdout)
+
+        self.assertEqual(cli("narrate", "coach", "--data", "{}").returncode, 2)
+        self.assertFalse((self.p / ".marcel").exists())
+        self.assertEqual(ok("init", "--lang", "fr", "--mode", "new")["status"], "active")
+        self.assertEqual(ok("narrate", "coach", "--data", '{"text":"hi"}')["kind"], "narration")
+        self.assertEqual(ok("chapter", "2")["data"], {"n": 2})
+        first, second = mj.read(self.p)
+        self.assertEqual((first["type"], first["kind"], first["data"]), ("coach", "narration", {"text": "hi"}))
+        self.assertEqual((second["type"], second["kind"], second["chapter"]), ("chapter", "narration", 2))
+
+        state = ok("set", "status=stopped_after_specs", 'test_command="npm test"', "note=a=b")
+        self.assertEqual(state["status"], "stopped_after_specs")
+        self.assertEqual(state["test_command"], "npm test")
+        self.assertEqual(state["note"], "a=b")
+        self.assertEqual(ok("status"), state)
+
+        for bad in (("set", "novalue"), ("narrate", "coach", "--data", "nope"),
+                    ("narrate", "coach", "--data", "[1]"), ("chapter", "x")):
+            with self.subTest(bad=bad):
+                self.assertEqual(cli(*bad).returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -173,7 +173,7 @@ class McpTest(unittest.TestCase):
         marcel_mcp.TIMEOUT = 0.5
         result = marcel_mcp.call(tool_call("journal", []))
         self.assertIs(result["isError"], True)
-        self.assertIn("timed out", text(result))
+        self.assertEqual(text(result), "Exit code 124\ntimed out after 0.5 s")
 
     def test_children_run_in_the_project_folder(self):
         mj.init_run(self.p, "fr", "new")
@@ -183,6 +183,66 @@ class McpTest(unittest.TestCase):
         result = self.server.request(50, "tools/call", tool_call("journal", ["status", "--project", "."]))
         self.assertIs(result["result"]["isError"], False)
         self.assertEqual(json.loads(text(result["result"]))["mode"], "new")
+
+
+STUB = "/usr/bin/python3"  # on macOS without the Command Line Tools, a stub that opens an install dialog
+
+
+class LauncherTest(unittest.TestCase):
+    """The .mcp.json command starts the server only with a usable Python, never the macOS stub."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.bin = Path(tmp.name)
+        self.marker = self.bin / "started"
+        server = json.loads((ROOT / ".mcp.json").read_text())["mcpServers"]["room"]
+        self.assertEqual(server["command"], "sh")
+        self.args = [a.replace("${CLAUDE_PLUGIN_ROOT}", str(ROOT)) for a in server["args"]]
+
+    def tool(self, name, body):
+        path = self.bin / name
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+        return path
+
+    def launch(self, path, stub=STUB, stdin=b""):
+        """Run the launcher with this PATH; `stub` stands for /usr/bin/python3 in its guard."""
+        args = [a.replace(STUB, str(stub)) for a in self.args]
+        return subprocess.run(["/bin/sh", *args], input=stdin, capture_output=True, timeout=20,
+                              env={"PATH": path})
+
+    def test_guard_names_the_stub(self):
+        self.assertIn(STUB, self.args[1])
+        self.assertIn("xcode-select -p", self.args[1])
+        self.assertIn('exec "$p" "$1"', self.args[1])
+
+    def test_no_python_exits_quietly(self):
+        import shutil
+        if shutil.which("python3", path="/bin"):
+            self.skipTest("/bin holds a python3")
+        done = self.launch(f"{self.bin}:/bin")
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, b"", b""))
+
+    def test_stub_is_never_executed(self):
+        stub = self.tool("python3", f"echo x >> '{self.marker}'")
+        self.tool("xcode-select", "exit 2")  # no developer tools
+        self.tool("uname", "echo Darwin")
+        done = self.launch(f"{self.bin}:/bin", stub=stub)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, b"", b""))
+        self.assertFalse(self.marker.exists())
+
+    def test_usable_python_answers_initialize(self):
+        os.symlink(sys.executable, self.bin / "python3")
+        self.tool("xcode-select", "echo /Library/Developer/CommandLineTools")
+        self.tool("uname", "echo Darwin")
+        request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}).encode() + b"\n"
+        # the macOS python3 with the developer tools installed, then any other python3
+        for stub in (self.bin / "python3", STUB):
+            with self.subTest(stub=str(stub)):
+                done = self.launch(f"{self.bin}:/bin", stub=stub, stdin=request)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(json.loads(done.stdout)["id"], 1)
 
 
 if __name__ == "__main__":

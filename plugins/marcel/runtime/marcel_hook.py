@@ -1,0 +1,135 @@
+"""Claude Code hook: record real tool and agent events of an active Marcel run as facts.
+
+Installed for every user of the plugin: it stays silent, always exits 0 and never breaks a session.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+FILE_TOOLS = ("Write", "Edit", "MultiEdit")
+
+
+def fields(payload: dict) -> dict:
+    """The only place that knows the hook payload schema."""
+    tool_input = payload.get("tool_input")
+    tool_input = tool_input if isinstance(tool_input, dict) else {}
+    response = payload.get("tool_response")
+    response = response if isinstance(response, dict) else {}
+    event = payload.get("hook_event_name")
+
+    exit_code, ok, output = None, False, ""
+    if event == "PostToolUseFailure":
+        output = str(payload.get("error") or "")
+        first_line = re.match(r"Exit code (\d+)[^\n]*\n?", output)
+        if first_line:
+            exit_code, output = int(first_line[1]), output[first_line.end():]
+    elif event == "PostToolUse":
+        # no exit code here: the event itself means success, unless the command was interrupted
+        if not response.get("interrupted"):
+            exit_code, ok = 0, True
+        output = f"{response.get('stdout') or ''}\n{response.get('stderr') or ''}"
+
+    return {
+        "event": event, "tool": payload.get("tool_name"),
+        "agent_id": payload.get("agent_id"), "agent_type": payload.get("agent_type"),
+        "command": tool_input.get("command"), "file_path": tool_input.get("file_path"),
+        "exit_code": exit_code, "ok": ok, "output": output,
+    }
+
+
+def tag(command: str, test_command: str | None) -> str:
+    if re.search(r"\bcheck\.py\b", command):
+        return "check"
+    if test_command and test_command in command:
+        return "test"
+    return "other"
+
+
+def counts(output: str) -> dict | None:
+    """Passed and failed tests announced by the output; only these two integers are kept."""
+    output = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    checker = re.findall(r"OK: self-test passed \((\d+)/\d+ mutations caught\)", output)
+    if checker:
+        return {"passed": int(checker[-1]), "failed": 0}
+    unittest = re.findall(r"^Ran (\d+) tests? in .*\n\s*(?:OK|FAILED)\b(?: \((.*)\))?",
+                          output, re.M)
+    if unittest:
+        total, details = unittest[-1]
+        detail = {name: int(n) for name, n in re.findall(r"([a-z ]+)=(\d+)(?:, )?", details)}
+        failed = detail.get("failures", 0) + detail.get("errors", 0)
+        passed = int(total) - failed - detail.get("skipped", 0)  # negative with failing subtests
+        return {"passed": max(0, passed), "failed": failed}
+    # Jest and Vitest also count suites and snapshots: their "Tests" line is the one that matters
+    lines = re.findall(r"^[ \t]*Tests\b.*$", output, re.M)
+    summary = lines[-1] if lines else output
+    passed = re.findall(r"\b(\d+) passed\b", summary)
+    failed = re.findall(r"\b(\d+) failed\b", summary)
+    if not passed and not failed:
+        return None
+    return {"passed": int(passed[-1]) if passed else 0, "failed": int(failed[-1]) if failed else 0}
+
+
+def fact(event: dict, project: Path, state: dict, redact) -> tuple | None:
+    """(type, data) of the fact to journal, or None if the event is not worth one."""
+    name, tool, agent_id = event["event"], event["tool"], event["agent_id"]
+    if name in ("SubagentStart", "SubagentStop"):
+        if not agent_id:
+            return None
+        kind = "agent_start" if name == "SubagentStart" else "agent_stop"
+        return kind, {"agent_id": agent_id, "agent_type": event["agent_type"]}
+    if name not in ("PostToolUse", "PostToolUseFailure"):
+        return None
+    command, file_path = event["command"], event["file_path"]
+    if tool == "Bash" and isinstance(command, str):
+        label = tag(command, state.get("test_command"))  # from the raw command, before redaction
+        return "command", {
+            "command": redact(command), "exit_code": event["exit_code"], "ok": event["ok"],
+            "tag": label, "agent_id": agent_id,
+            "counts": counts(event["output"]) if label != "other" else None,
+        }
+    if name == "PostToolUse" and tool in FILE_TOOLS and isinstance(file_path, str):
+        root = project.resolve()
+        target = (root / file_path).resolve()
+        if root not in target.parents:
+            return None
+        return "file_write", {
+            "path": target.relative_to(root).as_posix(), "tool": tool, "agent_id": agent_id,
+        }
+    return None
+
+
+def record(raw: bytes) -> None:
+    project = os.environ.get("CLAUDE_PROJECT_DIR")
+    payload = None
+    if not project:
+        payload = json.loads(raw)
+        project = payload.get("cwd") or os.getcwd()
+    # fast path: nothing else is loaded or parsed outside a Marcel project
+    if not os.path.isfile(os.path.join(project, ".marcel", "state.json")):
+        return
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import marcel_journal
+
+    project = Path(project)
+    state = marcel_journal.active_state(project)
+    if not state:
+        return
+    entry = fact(fields(payload or json.loads(raw)), project, state, marcel_journal.redact)
+    if entry:
+        marcel_journal.append(project, "fact", *entry)
+
+
+def main() -> None:
+    try:
+        record(sys.stdin.buffer.read())  # always drain stdin, even when there is nothing to do
+    except Exception:
+        pass  # a hook must never disturb the session
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

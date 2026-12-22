@@ -1,0 +1,211 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNTIME = ROOT / "runtime"
+HOOK = RUNTIME / "marcel_hook.py"
+sys.path.insert(0, str(RUNTIME))
+
+import marcel_journal as mj  # noqa: E402
+
+CHECK = "python3 -I /plugins/marcel/skills/marcel/scripts/check.py docs/specs"
+
+
+class HookTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.p = Path(tmp.name)
+
+    def start_run(self, **changes):
+        mj.init_run(self.p, "fr", "new")
+        if changes:
+            mj.update_state(self.p, **changes)
+
+    def hook(self, payload):
+        """Run the hook as Claude Code does; it must always succeed silently."""
+        raw = payload if isinstance(payload, str) else json.dumps(payload)
+        done = subprocess.run(
+            [sys.executable, str(HOOK)], input=raw.encode(), capture_output=True, timeout=10,
+            env={**os.environ, "CLAUDE_PROJECT_DIR": str(self.p)}, cwd=str(self.p),
+        )
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, b"", b""))
+
+    def journal_bytes(self):
+        return (self.p / ".marcel" / "journal.jsonl").read_bytes()
+
+    def bash(self, command, stdout="", stderr="", interrupted=False, **extra):
+        return {
+            "hook_event_name": "PostToolUse", "cwd": str(self.p), "tool_name": "Bash",
+            "tool_input": {"command": command},
+            "tool_response": {"stdout": stdout, "stderr": stderr,
+                              "interrupted": interrupted, "isImage": False},
+            **extra,
+        }
+
+    def bash_failure(self, command, error):
+        return {
+            "hook_event_name": "PostToolUseFailure", "cwd": str(self.p), "tool_name": "Bash",
+            "tool_input": {"command": command}, "error": error, "is_interrupt": False,
+        }
+
+    def last_fact(self):
+        entry = mj.read(self.p)[-1]
+        self.assertEqual(entry["kind"], "fact")
+        return entry["type"], entry["data"]
+
+    def test_inert_without_state(self):
+        started = time.monotonic()
+        self.hook(self.bash("true"))
+        self.assertLess(time.monotonic() - started, 0.5)
+        self.assertFalse((self.p / ".marcel").exists())
+
+        with self.subTest("project from the payload cwd without CLAUDE_PROJECT_DIR"):
+            self.start_run()
+            env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+            with tempfile.TemporaryDirectory() as elsewhere:
+                subprocess.run([sys.executable, str(HOOK)], input=json.dumps(self.bash("true")).encode(),
+                               capture_output=True, timeout=10, env=env, cwd=elsewhere, check=True)
+            self.assertEqual(self.last_fact()[1]["command"], "true")
+
+    def test_inert_when_stopped(self):
+        self.start_run(status="stopped_after_specs")
+        before = self.journal_bytes()
+        self.hook(self.bash("true"))
+        self.assertEqual(self.journal_bytes(), before)
+
+    def test_garbage_stdin(self):
+        self.start_run()
+        before = self.journal_bytes()
+        inputs = [
+            "", "not json", "{}", "[]", {"hook_event_name": "Unknown"},
+            {"hook_event_name": "PostToolUse", "tool_name": "Bash"},
+            {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": "ls"},
+            {"hook_event_name": "PostToolUse", "tool_name": "Write", "tool_input": {}},
+            {"hook_event_name": "SubagentStart"},
+        ]
+        for raw in inputs:
+            with self.subTest(raw=raw):
+                self.hook(raw)
+                self.assertEqual(self.journal_bytes(), before)
+
+    def test_subagent_start_stop(self):
+        self.start_run()
+        for event in ("SubagentStart", "SubagentStop"):
+            self.hook({"hook_event_name": event, "agent_id": "a1", "agent_type": "marcel:dev"})
+        agent = {"agent_id": "a1", "agent_type": "marcel:dev"}
+        self.assertEqual([(e["kind"], e["type"], e["data"]) for e in mj.read(self.p)],
+                         [("fact", "agent_start", agent), ("fact", "agent_stop", agent)])
+
+    def test_bash_check_pass(self):
+        self.start_run()
+        self.hook(self.bash(CHECK, stdout="OK: all checks pass\n", agent_id="a1"))
+        self.assertEqual(self.last_fact(), ("command", {
+            "command": CHECK, "exit_code": 0, "ok": True, "tag": "check",
+            "agent_id": "a1", "counts": None,
+        }))
+
+    def test_bash_failure(self):
+        self.start_run()
+        self.hook(self.bash_failure("false", "Exit code 1\nError: boom"))
+        type_, data = self.last_fact()
+        self.assertEqual(type_, "command")
+        self.assertEqual((data["ok"], data["exit_code"], data["tag"]), (False, 1, "other"))
+        self.assertIsNone(data["agent_id"])
+        self.assertNotIn(b"boom", self.journal_bytes())
+
+    def test_bash_interrupted(self):
+        self.start_run()
+        self.hook(self.bash("sleep 100", interrupted=True))
+        data = self.last_fact()[1]
+        self.assertEqual((data["ok"], data["exit_code"]), (False, None))
+
+    def test_bash_redacted(self):
+        self.start_run()
+        self.hook(self.bash("export SUPABASE_KEY=abc && npm test", stdout="token abc"))
+        self.assertIn("•••", self.last_fact()[1]["command"])
+        self.assertNotIn(b"abc", self.journal_bytes())
+
+    def test_test_tag_and_counts(self):
+        self.start_run(test_command="npm test")
+        cases = {
+            "jest": ("Tests: 3 failed, 9 passed", (9, 3)),
+            "jest with suites": ("Test Suites: 1 failed, 2 passed, 3 total\n"
+                                 "Tests:       3 failed, 9 passed, 12 total\n"
+                                 "Snapshots:   5 passed, 5 total", (9, 3)),
+            "vitest colored": (" Test Files  1 failed (1)\n"
+                               "      Tests  \x1b[31m3 failed\x1b[39m | \x1b[32m9 passed\x1b[39m", (9, 3)),
+            "pytest": ("===== 9 passed in 0.12s =====", (9, 0)),
+            "unittest ok": ("Ran 12 tests in 0.1s\n\nOK (skipped=1)", (11, 0)),
+            "unittest single": ("Ran 1 test in 0.1s\n\nOK", (1, 0)),
+            "unittest failed": ("Ran 12 tests in 0.1s\n\nFAILED (failures=3)", (9, 3)),
+            "unittest errors": ("Ran 12 tests in 0.1s\n\nFAILED (failures=1, errors=2)", (9, 3)),
+            "unittest subtests": ("Ran 11 tests in 1.0s\n\nFAILED (failures=31, errors=1)", (0, 32)),
+            "unittest setup error": ("Ran 0 tests in 0.0s\n\nFAILED (errors=1)", (0, 1)),
+            "self-test": ("OK: self-test passed (14/14 mutations caught)", (14, 0)),
+            "silent": ("done", None),
+        }
+        for name, (output, expected) in cases.items():
+            with self.subTest(name):
+                self.hook(self.bash("cd app && npm test", stderr=output))
+                data = self.last_fact()[1]
+                self.assertEqual(data["tag"], "test")
+                counts = expected and {"passed": expected[0], "failed": expected[1]}
+                self.assertEqual(data["counts"], counts)
+        with self.subTest("failure event"):
+            self.hook(self.bash_failure("npm test", "Exit code 1\nTests: 3 failed, 9 passed"))
+            data = self.last_fact()[1]
+            self.assertEqual((data["tag"], data["counts"]), ("test", {"passed": 9, "failed": 3}))
+        with self.subTest("untagged commands keep no counts"):
+            self.hook(self.bash("ls", stdout="9 passed"))
+            self.assertEqual((self.last_fact()[1]["tag"], self.last_fact()[1]["counts"]),
+                             ("other", None))
+        for unset in (None, ""):
+            with self.subTest(test_command=unset):
+                mj.update_state(self.p, test_command=unset)
+                self.hook(self.bash("ls"))
+                self.assertEqual(self.last_fact()[1]["tag"], "other")
+
+    def test_file_write_inside_only(self):
+        self.start_run()
+
+        def write(tool, path, **extra):
+            self.hook({"hook_event_name": "PostToolUse", "cwd": str(self.p), "tool_name": tool,
+                       "tool_input": {"file_path": str(path), "content": "x" * 200_000},
+                       "tool_response": {}, **extra})
+
+        write("Write", self.p / "docs" / "specs" / "01-prd.md")
+        self.assertEqual(self.last_fact(), ("file_write", {
+            "path": "docs/specs/01-prd.md", "tool": "Write", "agent_id": None}))
+        before = self.journal_bytes()
+        write("Write", "/tmp/x")
+        write("Edit", self.p / ".." / "outside.md")
+        self.assertEqual(self.journal_bytes(), before)
+        write("MultiEdit", self.p / "a.py", agent_id="a1")
+        self.assertEqual(self.last_fact(), ("file_write", {
+            "path": "a.py", "tool": "MultiEdit", "agent_id": "a1"}))
+
+    def test_hooks_json_valid(self):
+        hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
+        self.assertEqual(set(hooks), {"SubagentStart", "SubagentStop",
+                                      "PostToolUse", "PostToolUseFailure"})
+        for event, groups in hooks.items():
+            for group in groups:
+                for entry in group["hooks"]:
+                    with self.subTest(event=event):
+                        self.assertEqual(entry["type"], "command")
+                        self.assertEqual(entry["timeout"], 5)
+                        self.assertIn("${CLAUDE_PLUGIN_ROOT}", entry["command"])
+                        self.assertIn("/runtime/marcel_hook.py", entry["command"])
+        self.assertEqual([g["matcher"] for g in hooks["PostToolUse"]], ["Bash|Write|Edit|MultiEdit"])
+        self.assertEqual([g["matcher"] for g in hooks["PostToolUseFailure"]], ["Bash"])
+
+
+if __name__ == "__main__":
+    unittest.main()

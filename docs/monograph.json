@@ -116,9 +116,9 @@
           "zh": "全新專案從一段簡短訪談開始（四輪，盡可能採用選擇題）。既有專案則先讀程式碼，記錄現有內容並註明每項事實的來源檔案，並把計畫改為演進計畫。既有規格會就地更新。"
         },
         {
-          "en": "<a href=\"https://vincentlauriat.github.io/toolkit/marcel/\">Marcel homepage</a>",
-          "fr": "<a href=\"https://vincentlauriat.github.io/toolkit/marcel/\">Page d'accueil de Marcel</a>",
-          "zh": "<a href=\"https://vincentlauriat.github.io/toolkit/marcel/\">Marcel 首頁</a>"
+          "en": "<a href=\"https://vincentlauriat.github.io/marcel/\">Marcel homepage</a>",
+          "fr": "<a href=\"https://vincentlauriat.github.io/marcel/\">Page d'accueil de Marcel</a>",
+          "zh": "<a href=\"https://vincentlauriat.github.io/marcel/\">Marcel 首頁</a>"
         }
       ]
     }
